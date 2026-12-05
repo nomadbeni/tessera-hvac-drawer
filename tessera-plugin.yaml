@@ -1,0 +1,42 @@
+id: hvac_drawer
+version: 0.1.0
+api: "0.31"
+icon: radiator
+maintainer: nomadbeni
+license: MIT
+stage: beta
+topics: [home]
+requires:
+  esphome: 2026.6.2
+boards: any
+flash_kb: 24
+attributes: [ai-developed]
+
+permissions:
+  home_assistant_actions:
+    - homeassistant.toggle
+
+tiles:
+  - id: schematic
+    name: tile_name
+    icon: radiator
+    sizes: { min: 2x2, max: 5x5 }
+    memory: 1400
+    example: tile_example
+    options:
+      - { id: schema, kind: text, label: opt_schema, hint: opt_schema_hint }
+      - { id: e1, kind: entity, domains: [switch, binary_sensor, sensor, climate, fan, valve, water_heater, input_boolean], attributes: [unit_of_measurement, device_class, hvac_action], label: opt_e1 }
+      - { id: e2, kind: entity, domains: [switch, binary_sensor, sensor, climate, fan, valve, water_heater, input_boolean], attributes: [unit_of_measurement, device_class, hvac_action], label: opt_e2 }
+      - { id: e3, kind: entity, domains: [switch, binary_sensor, sensor, climate, fan, valve, water_heater, input_boolean], attributes: [unit_of_measurement, device_class, hvac_action], label: opt_e3 }
+      - { id: e4, kind: entity, domains: [switch, binary_sensor, sensor, climate, fan, valve, water_heater, input_boolean], attributes: [unit_of_measurement, device_class, hvac_action], label: opt_e4 }
+      - { id: e5, kind: entity, domains: [switch, binary_sensor, sensor, climate, fan, valve, water_heater, input_boolean], attributes: [unit_of_measurement, device_class, hvac_action], label: opt_e5 }
+      - { id: e6, kind: entity, domains: [switch, binary_sensor, sensor, climate, fan, valve, water_heater, input_boolean], attributes: [unit_of_measurement, device_class, hvac_action], label: opt_e6 }
+      - { id: e7, kind: entity, domains: [switch, binary_sensor, sensor, climate, fan, valve, water_heater, input_boolean], attributes: [unit_of_measurement, device_class, hvac_action], label: opt_e7 }
+      - { id: e8, kind: entity, domains: [switch, binary_sensor, sensor, climate, fan, valve, water_heater, input_boolean], attributes: [unit_of_measurement, device_class, hvac_action], label: opt_e8 }
+      - { id: e9, kind: entity, domains: [switch, binary_sensor, sensor, climate, fan, valve, water_heater, input_boolean], attributes: [unit_of_measurement, device_class, hvac_action], label: opt_e9 }
+      - { id: e10, kind: entity, domains: [switch, binary_sensor, sensor, climate, fan, valve, water_heater, input_boolean], attributes: [unit_of_measurement, device_class, hvac_action], label: opt_e10 }
+      - { id: e11, kind: entity, domains: [switch, binary_sensor, sensor, climate, fan, valve, water_heater, input_boolean], attributes: [unit_of_measurement, device_class, hvac_action], label: opt_e11 }
+      - { id: e12, kind: entity, domains: [switch, binary_sensor, sensor, climate, fan, valve, water_heater, input_boolean], attributes: [unit_of_measurement, device_class, hvac_action], label: opt_e12 }
+
+cards:
+  - { id: detail, name: card_name, wide: true }

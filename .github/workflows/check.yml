@@ -1,0 +1,19 @@
+name: Checks
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  schema-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and run C++ schema unit tests
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror tests/test_schema.cpp -o /tmp/test_schema
+          /tmp/test_schema
+      - name: Validate YAML and JSON syntax
+        run: |
+          python3 -m pip install pyyaml
+          python3 -c "import json, yaml; yaml.safe_load(open('tessera-plugin.yaml')); yaml.safe_load(open('plugin.yaml')); yaml.safe_load(open('preview.yaml')); json.load(open('translations/en.json')); json.load(open('translations/hu.json')); print('YAML/JSON OK')"

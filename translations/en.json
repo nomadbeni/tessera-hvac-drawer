@@ -1,0 +1,31 @@
+{
+  "_meta": { "name": "English" },
+  "screen": {
+    "empty": "Paste HVAC schema",
+    "bad_schema": "Invalid HVAC schema",
+    "alarm_one": "1 alarm",
+    "alarm_many": "{n} alarms",
+    "ok": "All normal"
+  },
+  "app": {
+    "name": "HVAC Drawer",
+    "summary": "Displays compact mechanical schematics exported from the HVAC Drawer card with live states and touch control.",
+    "tile_name": "HVAC Schematic",
+    "tile_example": "Live heating circuit with pump, boiler and temperatures",
+    "card_name": "HVAC Schematic",
+    "opt_schema": "Compact schema (hvac-tessera-v1)",
+    "opt_schema_hint": "Paste the v1;... string from HVAC Drawer editor -> Import / Export -> Tessera.",
+    "opt_e1": "Entity e1",
+    "opt_e2": "Entity e2",
+    "opt_e3": "Entity e3",
+    "opt_e4": "Entity e4",
+    "opt_e5": "Entity e5",
+    "opt_e6": "Entity e6",
+    "opt_e7": "Entity e7",
+    "opt_e8": "Entity e8",
+    "opt_e9": "Entity e9",
+    "opt_e10": "Entity e10",
+    "opt_e11": "Entity e11",
+    "opt_e12": "Entity e12"
+  }
+}

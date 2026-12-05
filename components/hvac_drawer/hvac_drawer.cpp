@@ -1,0 +1,318 @@
+#include "hvac_drawer.h"
+
+#include <cstring>
+
+namespace hvac_drawer {
+
+namespace {
+
+constexpr const char *SLOT_KEYS[MAX_ENTITIES] = {
+    "e1", "e2", "e3", "e4", "e5", "e6", "e7", "e8", "e9", "e10", "e11", "e12",
+};
+
+lv_color_t medium_color(char med) {
+  switch (med) {
+    case 's': return lv_color_hex(0xE53935);  // supply (red)
+    case 'r': return lv_color_hex(0x1E88E5);  // return (blue)
+    case 'd': return lv_color_hex(0xFB8C00);  // dhw (amber)
+    case 'c': return lv_color_hex(0xFDD835);  // dhw_circ (yellow)
+    case 'w': return lv_color_hex(0x00ACC1);  // cold (cyan)
+    case 'g': return lv_color_hex(0xFBC02D);  // gas (gold)
+    case 'f': return lv_color_hex(0x8E24AA);  // refrigerant (purple)
+    case 'a': return lv_color_hex(0x26A69A);  // air_supply (teal)
+    case 'e': return lv_color_hex(0x78909C);  // air_extract (blue-grey)
+    default:  return lv_color_hex(0x90A4AE);  // generic
+  }
+}
+
+tessera::Tone look_tone(Look look) {
+  switch (look) {
+    case Look::RUNNING:     return tessera::Tone::GOOD;
+    case Look::HEATING:     return tessera::Tone::ALERT;
+    case Look::COOLING:     return tessera::Tone::ACCENT;
+    case Look::FAULT:       return tessera::Tone::ALERT;
+    case Look::UNAVAILABLE: return tessera::Tone::BUSY;
+    default:                return tessera::Tone::NORMAL;
+  }
+}
+
+void copy_str(char *dst, size_t dst_sz, const char *src) {
+  if (!dst_sz) return;
+  if (!src) {
+    dst[0] = '\0';
+    return;
+  }
+  std::strncpy(dst, src, dst_sz - 1);
+  dst[dst_sz - 1] = '\0';
+}
+
+// Shared schematic canvas renderer used by both the grid tile and the full-screen card.
+class SchematicView {
+ public:
+  void init(lv_obj_t *parent, int width, int height, const tessera::Plugin *plugin, bool card_mode) {
+    parent_ = parent;
+    width_ = width;
+    height_ = height;
+    plugin_ = plugin;
+    card_mode_ = card_mode;
+    pad_ = card_mode ? tessera::ui::px(14) : tessera::ui::px(8);
+
+    status_ = tessera::ui::label(parent_, tessera::Font::BODY, tessera::theme::MUTED);
+    lv_obj_set_width(status_, width_ - 2 * pad_);
+    lv_obj_align(status_, LV_ALIGN_CENTER, 0, 0);
+    tessera::ui::set_text(status_, plugin_->text("empty"));
+  }
+
+  void update(JsonObjectConst data) {
+    JsonObjectConst opts = data["options"];
+    const char *raw = opts["schema"] | "";
+
+    if (std::strcmp(raw, schema_str_) != 0) {
+      copy_str(schema_str_, sizeof(schema_str_), raw);
+      rebuild();
+    }
+
+    JsonObjectConst entities = data["entities"];
+    for (int i = 0; i < MAX_ENTITIES; ++i) {
+      EntityState &st = states_[i];
+      copy_str(st.entity_id, sizeof(st.entity_id), opts[SLOT_KEYS[i]] | "");
+      JsonObjectConst e = entities[SLOT_KEYS[i]];
+      st.present = !e.isNull();
+      copy_str(st.state, sizeof(st.state), e["state"] | "");
+      JsonObjectConst attrs = e["attributes"];
+      copy_str(st.unit, sizeof(st.unit), attrs["unit_of_measurement"] | "");
+      copy_str(st.device_class, sizeof(st.device_class), attrs["device_class"] | "");
+      copy_str(st.hvac_action, sizeof(st.hvac_action), attrs["hvac_action"] | "");
+    }
+    paint_states();
+  }
+
+  void on_theme() {
+    paint_states();
+  }
+
+  // Returns true if tap hit an interactive symbol and fired a HA toggle action.
+  bool handle_tap(int tap_x, int tap_y) const {
+    if (!doc_.valid) return false;
+    int hit_r = card_mode_ ? tessera::ui::mm(6) : tessera::ui::mm(5);
+    int idx = hit_test_symbol(doc_, tap_x, tap_y, width_, height_, pad_, hit_r);
+    if (idx < 0) return false;
+    const SymbolRec &s = doc_.symbols[idx];
+    if (s.entity_idx < 0 || s.entity_idx >= MAX_ENTITIES) return false;
+    const char *eid = states_[s.entity_idx].entity_id;
+    if (!eid[0]) return false;
+    tessera::action("homeassistant.toggle", eid);
+    return true;
+  }
+
+ private:
+  void clear_drawn() {
+    if (layer_) {
+      lv_obj_delete(layer_);
+      layer_ = nullptr;
+    }
+    for (int i = 0; i < MAX_SYMBOLS; ++i) sym_box_[i] = sym_lbl_[i] = nullptr;
+    for (int i = 0; i < MAX_LABELS; ++i) val_lbl_[i] = nullptr;
+    for (int i = 0; i < MAX_BELLS; ++i) bell_box_[i] = bell_lbl_[i] = nullptr;
+  }
+
+  void rebuild() {
+    clear_drawn();
+    if (!schema_str_[0]) {
+      doc_ = SchemaDoc{};
+      lv_obj_remove_flag(status_, LV_OBJ_FLAG_HIDDEN);
+      tessera::ui::set_text(status_, plugin_->text("empty"));
+      return;
+    }
+    if (!parse_hvac_schema(schema_str_, doc_)) {
+      lv_obj_remove_flag(status_, LV_OBJ_FLAG_HIDDEN);
+      tessera::ui::set_text(status_, plugin_->text("bad_schema"));
+      return;
+    }
+
+    lv_obj_add_flag(status_, LV_OBJ_FLAG_HIDDEN);
+    layer_ = lv_obj_create(parent_);
+    lv_obj_remove_style_all(layer_);
+    lv_obj_set_size(layer_, width_, height_);
+    lv_obj_set_pos(layer_, 0, 0);
+    lv_obj_remove_flag(layer_, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(layer_, LV_OBJ_FLAG_SCROLLABLE);
+
+    int inner_w = width_ - 2 * pad_;
+    int inner_h = height_ - 2 * pad_;
+    int pipe_w = card_mode_ ? tessera::ui::px(4) : tessera::ui::px(3);
+
+    // 1. Pipes
+    for (int i = 0; i < doc_.pipe_count; ++i) {
+      const PipeRec &p = doc_.pipes[i];
+      for (int k = 0; k < p.pt_count; ++k) {
+        line_pts_[i][k].x = static_cast<lv_value_precise_t>(pad_ + (p.pts[k].x * inner_w) / 100);
+        line_pts_[i][k].y = static_cast<lv_value_precise_t>(pad_ + (p.pts[k].y * inner_h) / 100);
+      }
+      lv_obj_t *ln = lv_line_create(layer_);
+      lv_line_set_points(ln, line_pts_[i], p.pt_count);
+      lv_obj_set_style_line_width(ln, pipe_w, 0);
+      lv_obj_set_style_line_color(ln, medium_color(p.med), 0);
+      lv_obj_set_style_line_rounded(ln, true, 0);
+      lv_obj_remove_flag(ln, LV_OBJ_FLAG_CLICKABLE);
+    }
+
+    // 2. Symbols
+    int sym_sz = card_mode_ ? tessera::ui::mm(8) : tessera::ui::mm(6);
+    if (sym_sz < 20) sym_sz = 20;
+    for (int i = 0; i < doc_.symbol_count; ++i) {
+      const SymbolRec &s = doc_.symbols[i];
+      int sx = pad_ + (s.x * inner_w) / 100;
+      int sy = pad_ + (s.y * inner_h) / 100;
+      lv_obj_t *box = tessera::ui::block(layer_, tessera::theme::KEY);
+      lv_obj_set_size(box, sym_sz, sym_sz);
+      lv_obj_set_pos(box, sx - sym_sz / 2, sy - sym_sz / 2);
+      if (s.act == 't' && s.entity_idx >= 0) tessera::ui::takes_taps(box);
+      lv_obj_t *lbl = tessera::ui::label(box, tessera::Font::BODY, tessera::theme::INK);
+      lv_obj_center(lbl);
+      tessera::ui::set_text(lbl, symbol_glyph(s.kind));
+      sym_box_[i] = box;
+      sym_lbl_[i] = lbl;
+    }
+
+    // 3. Labels
+    for (int i = 0; i < doc_.label_count; ++i) {
+      const LabelRec &l = doc_.labels[i];
+      int lx = pad_ + (l.x * inner_w) / 100;
+      int ly = pad_ + (l.y * inner_h) / 100;
+      lv_obj_t *lbl = tessera::ui::label(layer_, tessera::Font::BODY, tessera::theme::INK);
+      lv_obj_set_pos(lbl, lx - tessera::ui::px(18), ly - tessera::ui::line_height(tessera::Font::BODY) / 2);
+      tessera::ui::set_text(lbl, "-");
+      val_lbl_[i] = lbl;
+    }
+
+    // 4. Bells
+    int bell_sz = card_mode_ ? tessera::ui::mm(7) : tessera::ui::mm(5);
+    if (bell_sz < 18) bell_sz = 18;
+    for (int i = 0; i < doc_.bell_count; ++i) {
+      const BellRec &b = doc_.bells[i];
+      int bx = pad_ + (b.x * inner_w) / 100;
+      int by = pad_ + (b.y * inner_h) / 100;
+      lv_obj_t *box = tessera::ui::block(layer_, tessera::theme::KEY);
+      lv_obj_set_size(box, bell_sz, bell_sz);
+      lv_obj_set_pos(box, bx - bell_sz / 2, by - bell_sz / 2);
+      lv_obj_t *lbl = tessera::ui::label(box, tessera::Font::BODY, tessera::theme::INK);
+      lv_obj_center(lbl);
+      tessera::ui::set_text(lbl, "0");
+      bell_box_[i] = box;
+      bell_lbl_[i] = lbl;
+    }
+  }
+
+  void paint_states() {
+    if (!doc_.valid || !layer_) return;
+    for (int i = 0; i < doc_.symbol_count; ++i) {
+      if (!sym_box_[i] || !sym_lbl_[i]) continue;
+      Look lk = evaluate_symbol_look(doc_.symbols[i], states_);
+      tessera::ui::set_fill(sym_box_[i], look_tone(lk), tessera::theme::KEY);
+      if (lk == Look::FAULT) {
+        tessera::ui::set_text(sym_lbl_[i], "!");
+      } else if (lk == Look::UNAVAILABLE) {
+        tessera::ui::set_text(sym_lbl_[i], "?");
+      } else {
+        tessera::ui::set_text(sym_lbl_[i], symbol_glyph(doc_.symbols[i].kind));
+      }
+    }
+    for (int i = 0; i < doc_.label_count; ++i) {
+      if (!val_lbl_[i]) continue;
+      int8_t idx = doc_.labels[i].entity_idx;
+      if (idx < 0 || idx >= MAX_ENTITIES) continue;
+      char buf[32];
+      format_label_text(doc_.labels[i], states_[idx], buf, sizeof(buf));
+      tessera::ui::set_text(val_lbl_[i], buf);
+    }
+    for (int i = 0; i < doc_.bell_count; ++i) {
+      if (!bell_box_[i] || !bell_lbl_[i]) continue;
+      int active = 0;
+      for (int k = 0; k < doc_.bells[i].count; ++k) {
+        int8_t idx = doc_.bells[i].entity_idxs[k];
+        if (idx >= 0 && idx < MAX_ENTITIES && is_alarm_active(states_[idx])) active++;
+      }
+      tessera::ui::set_fill(bell_box_[i], active > 0 ? tessera::Tone::ALERT : tessera::Tone::NORMAL, tessera::theme::KEY);
+      char buf[12];
+      if (active > 0) std::snprintf(buf, sizeof(buf), "!%d", active);
+      else std::snprintf(buf, sizeof(buf), "0");
+      tessera::ui::set_text(bell_lbl_[i], buf);
+    }
+  }
+
+  lv_obj_t *parent_ = nullptr;
+  lv_obj_t *status_ = nullptr;
+  lv_obj_t *layer_ = nullptr;
+  const tessera::Plugin *plugin_ = nullptr;
+  int width_ = 0;
+  int height_ = 0;
+  int pad_ = 8;
+  bool card_mode_ = false;
+  char schema_str_[1024] = {};
+  SchemaDoc doc_;
+  EntityState states_[MAX_ENTITIES];
+  lv_point_precise_t line_pts_[MAX_PIPES][MAX_PIPE_PTS] = {};
+  lv_obj_t *sym_box_[MAX_SYMBOLS] = {};
+  lv_obj_t *sym_lbl_[MAX_SYMBOLS] = {};
+  lv_obj_t *val_lbl_[MAX_LABELS] = {};
+  lv_obj_t *bell_box_[MAX_BELLS] = {};
+  lv_obj_t *bell_lbl_[MAX_BELLS] = {};
+};
+
+class HvacTile : public tessera::Tile {
+ public:
+  explicit HvacTile(HvacDrawerPlugin *plugin) : plugin_(plugin) {}
+
+  void create(const tessera::TileContext &c) override {
+    tile_index_ = c.tile;
+    copy_str(entity_, sizeof(entity_), c.entity);
+    view_.init(c.parent, c.width, c.height, plugin_, false);
+  }
+
+  void on_state(JsonObjectConst data) override { view_.update(data); }
+  void on_theme() override { view_.on_theme(); }
+
+  void on_tap() override {
+    auto pt = tessera::tap_point();
+    if (!view_.handle_tap(pt.x, pt.y)) {
+      tessera::open_card(plugin_->plugin_id(), "detail", entity_, tile_index_);
+    }
+  }
+
+ private:
+  HvacDrawerPlugin *plugin_;
+  int tile_index_ = -1;
+  char entity_[64] = {};
+  SchematicView view_;
+};
+
+class HvacCard : public tessera::Card {
+ public:
+  explicit HvacCard(HvacDrawerPlugin *plugin) : plugin_(plugin) {}
+
+  void open(const tessera::CardContext &c) override {
+    view_.init(c.parent, c.width, c.height, plugin_, true);
+  }
+
+  void on_state(JsonObjectConst data) override { view_.update(data); }
+  void on_theme() override { view_.on_theme(); }
+
+  void on_tap() override {
+    auto pt = tessera::tap_point();
+    view_.handle_tap(pt.x, pt.y);
+  }
+
+ private:
+  HvacDrawerPlugin *plugin_;
+  SchematicView view_;
+};
+
+}  // namespace
+
+void HvacDrawerPlugin::setup() {
+  add_tile("schematic", [this]() { return new HvacTile(this); });
+  add_card("detail", [this]() { return new HvacCard(this); }, true);
+}
+
+}  // namespace hvac_drawer
