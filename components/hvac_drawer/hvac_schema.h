@@ -196,7 +196,10 @@ inline bool parse_hvac_schema(const char *input, SchemaDoc &doc) {
         if (idx == -2) return false;
         s.entity_idx = idx;
       }
-      if (n >= 6 && fl[5] == 1) s.act = f[5][0];
+      if (n >= 6 && fl[5] > 0) {
+        if (fl[5] != 1 || (f[5][0] != 't' && f[5][0] != 'n')) return false;
+        s.act = f[5][0];
+      }
       if (n >= 7) {
         int8_t aidx = parse_idx_char(f[6], fl[6]);
         if (aidx == -2) return false;

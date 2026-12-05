@@ -86,7 +86,13 @@ int main() {
   assert(!parse_hvac_schema("v1;P:s,10.20", bad));
   assert(!parse_hvac_schema("v1;S:pu,101,50,0", bad));
   assert(!parse_hvac_schema("v1;S:pu,50,50,0,z", bad));
+  assert(!parse_hvac_schema("v1;S:pu,50,50,0,0,p", bad));
   assert(!parse_hvac_schema("v1;B:10,10,z", bad));
+  // 9-point pipe must be rejected; split 8+3 segments must pass.
+  assert(!parse_hvac_schema("v1;P:s,0.10-10.20-20.10-30.20-40.10-50.20-60.10-70.20-80.10", bad));
+  SchemaDoc split_ok;
+  assert(parse_hvac_schema("v1;P:s,0.10-10.20-20.10-30.20-40.10-50.20-60.10-70.20;P:s,70.20-80.10-90.20", split_ok));
+  assert(split_ok.pipe_count == 2 && split_ok.pipes[0].pt_count == 8 && split_ok.pipes[1].pt_count == 3);
 
   std::printf("test_schema: all assertions passed\n");
   return 0;

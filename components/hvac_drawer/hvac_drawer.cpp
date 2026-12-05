@@ -249,7 +249,7 @@ class SchematicView {
   int height_ = 0;
   int pad_ = 8;
   bool card_mode_ = false;
-  char schema_str_[1024] = {};
+  char schema_str_[1280] = {};
   SchemaDoc doc_;
   EntityState states_[MAX_ENTITIES];
   lv_point_precise_t line_pts_[MAX_PIPES][MAX_PIPE_PTS] = {};
