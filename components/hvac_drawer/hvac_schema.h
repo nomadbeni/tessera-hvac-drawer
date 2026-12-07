@@ -29,6 +29,13 @@ enum class Look : uint8_t {
   UNAVAILABLE,
 };
 
+enum class PipeFlow : uint8_t {
+  NONE = 0,
+  IDLE,
+  FLOWING,
+  UNAVAILABLE,
+};
+
 struct PipePoint {
   uint8_t x = 0;
   uint8_t y = 0;
@@ -259,15 +266,23 @@ inline bool is_unavailable_state(const EntityState &e) {
   return std::strcmp(e.state, "unavailable") == 0 || std::strcmp(e.state, "unknown") == 0;
 }
 
+inline bool is_problem_device_class(const char *dc) {
+  if (!dc || !dc[0]) return false;
+  return std::strcmp(dc, "problem") == 0 || std::strcmp(dc, "safety") == 0 ||
+         std::strcmp(dc, "smoke") == 0 || std::strcmp(dc, "gas") == 0 ||
+         std::strcmp(dc, "moisture") == 0 || std::strcmp(dc, "heat") == 0;
+}
+
+inline bool entity_domain_is(const char *entity_id, const char *domain) {
+  if (!entity_id || !domain) return false;
+  size_t len = std::strlen(domain);
+  return std::strncmp(entity_id, domain, len) == 0 && entity_id[len] == '.';
+}
+
 inline bool is_alarm_active(const EntityState &e) {
   if (is_unavailable_state(e)) return false;
-  if (std::strcmp(e.state, "on") == 0) {
-    if (!e.device_class[0]) return true;
-    return std::strcmp(e.device_class, "problem") == 0 || std::strcmp(e.device_class, "safety") == 0 ||
-           std::strcmp(e.device_class, "smoke") == 0 || std::strcmp(e.device_class, "gas") == 0 ||
-           std::strcmp(e.device_class, "moisture") == 0 || std::strcmp(e.device_class, "heat") == 0;
-  }
-  return std::strcmp(e.state, "problem") == 0 || std::strcmp(e.state, "fault") == 0;
+  if (e.entity_id[0] && !entity_domain_is(e.entity_id, "binary_sensor")) return false;
+  return std::strcmp(e.state, "on") == 0 && is_problem_device_class(e.device_class);
 }
 
 inline Look evaluate_symbol_look(const SymbolRec &s, const EntityState states[MAX_ENTITIES]) {
@@ -277,15 +292,76 @@ inline Look evaluate_symbol_look(const SymbolRec &s, const EntityState states[MA
   if (s.entity_idx < 0 || s.entity_idx >= MAX_ENTITIES) return Look::STOPPED;
   const EntityState &e = states[s.entity_idx];
   if (is_unavailable_state(e)) return Look::UNAVAILABLE;
-  if (std::strcmp(e.hvac_action, "heating") == 0 || std::strcmp(e.state, "heat") == 0) return Look::HEATING;
-  if (std::strcmp(e.hvac_action, "cooling") == 0 || std::strcmp(e.state, "cool") == 0) return Look::COOLING;
+
+  if (entity_domain_is(e.entity_id, "climate")) {
+    if (std::strcmp(e.hvac_action, "heating") == 0) return Look::HEATING;
+    if (std::strcmp(e.hvac_action, "cooling") == 0 || std::strcmp(e.hvac_action, "defrosting") == 0) {
+      return Look::COOLING;
+    }
+    return Look::STOPPED;
+  }
+  if (entity_domain_is(e.entity_id, "binary_sensor")) {
+    if (is_problem_device_class(e.device_class)) {
+      return std::strcmp(e.state, "on") == 0 ? Look::FAULT : Look::STOPPED;
+    }
+    return std::strcmp(e.state, "on") == 0 ? Look::RUNNING : Look::STOPPED;
+  }
+  if (entity_domain_is(e.entity_id, "switch") || entity_domain_is(e.entity_id, "input_boolean") ||
+      entity_domain_is(e.entity_id, "fan")) {
+    return std::strcmp(e.state, "on") == 0 ? Look::RUNNING : Look::STOPPED;
+  }
+  if (entity_domain_is(e.entity_id, "valve")) {
+    if (std::strcmp(e.state, "open") == 0 || std::strcmp(e.state, "opening") == 0) return Look::RUNNING;
+    return Look::STOPPED;
+  }
+  if (entity_domain_is(e.entity_id, "water_heater") || entity_domain_is(e.entity_id, "sensor")) {
+    return Look::STOPPED;
+  }
+
+  // Fallback when entity_id is unset (e.g. minimal fixtures): never map state=="heat"/"cool"
+  // without hvac_action and never treat arbitrary positive numbers as RUNNING.
+  if (e.hvac_action[0]) {
+    if (std::strcmp(e.hvac_action, "heating") == 0) return Look::HEATING;
+    if (std::strcmp(e.hvac_action, "cooling") == 0 || std::strcmp(e.hvac_action, "defrosting") == 0) {
+      return Look::COOLING;
+    }
+    return Look::STOPPED;
+  }
+  if (is_problem_device_class(e.device_class) && std::strcmp(e.state, "on") == 0) {
+    return Look::FAULT;
+  }
   if (std::strcmp(e.state, "on") == 0 || std::strcmp(e.state, "open") == 0 || std::strcmp(e.state, "opening") == 0) {
     return Look::RUNNING;
   }
+  return Look::STOPPED;
+}
+
+inline PipeFlow evaluate_pipe_flow(const PipeRec &p, const EntityState states[MAX_ENTITIES]) {
+  if (p.flow_idx < 0 || p.flow_idx >= MAX_ENTITIES) return PipeFlow::NONE;
+  const EntityState &e = states[p.flow_idx];
+  if (is_unavailable_state(e)) return PipeFlow::UNAVAILABLE;
+  if (std::strcmp(e.state, "on") == 0 || std::strcmp(e.state, "open") == 0 || std::strcmp(e.state, "opening") == 0) {
+    return PipeFlow::FLOWING;
+  }
   char *end = nullptr;
   float num = std::strtof(e.state, &end);
-  if (end != e.state && *end == '\0' && std::isfinite(num) && num > 0.0f) return Look::RUNNING;
-  return Look::STOPPED;
+  if (end != e.state && *end == '\0' && std::isfinite(num) && num > 0.0f) return PipeFlow::FLOWING;
+  return PipeFlow::IDLE;
+}
+
+inline uint16_t symbol_rotation_deg(uint8_t rot) {
+  return static_cast<uint16_t>((rot % 4) * 90);
+}
+
+inline void symbol_box_dimensions(uint8_t rot, int base_sz, int &out_w, int &out_h) {
+  int long_side = base_sz + 4;
+  if ((rot % 4) == 1 || (rot % 4) == 3) {
+    out_w = base_sz;
+    out_h = long_side;
+  } else {
+    out_w = long_side;
+    out_h = base_sz;
+  }
 }
 
 inline const char *symbol_glyph(const char kind[3]) {
