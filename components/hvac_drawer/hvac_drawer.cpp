@@ -111,6 +111,7 @@ class SchematicView {
       lv_obj_delete(layer_);
       layer_ = nullptr;
     }
+    for (int i = 0; i < MAX_PIPES; ++i) pipe_ln_[i] = pipe_flow_ln_[i] = nullptr;
     for (int i = 0; i < MAX_SYMBOLS; ++i) sym_box_[i] = sym_lbl_[i] = nullptr;
     for (int i = 0; i < MAX_LABELS; ++i) val_lbl_[i] = nullptr;
     for (int i = 0; i < MAX_BELLS; ++i) bell_box_[i] = bell_lbl_[i] = nullptr;
@@ -140,7 +141,7 @@ class SchematicView {
 
     int inner_w = width_ - 2 * pad_;
     int inner_h = height_ - 2 * pad_;
-    int pipe_w = card_mode_ ? tessera::ui::px(4) : tessera::ui::px(3);
+    pipe_w_ = card_mode_ ? tessera::ui::px(4) : tessera::ui::px(3);
 
     // 1. Pipes
     for (int i = 0; i < doc_.pipe_count; ++i) {
@@ -151,23 +152,75 @@ class SchematicView {
       }
       lv_obj_t *ln = lv_line_create(layer_);
       lv_line_set_points(ln, line_pts_[i], p.pt_count);
-      lv_obj_set_style_line_width(ln, pipe_w, 0);
+      lv_obj_set_style_line_width(ln, pipe_w_, 0);
       lv_obj_set_style_line_color(ln, medium_color(p.med), 0);
+      lv_obj_set_style_line_opa(ln, LV_OPA_COVER, 0);
       lv_obj_set_style_line_rounded(ln, true, 0);
       lv_obj_remove_flag(ln, LV_OBJ_FLAG_CLICKABLE);
+      pipe_ln_[i] = ln;
+
+      if (p.flow_idx >= 0) {
+        lv_obj_t *fln = lv_line_create(layer_);
+        lv_line_set_points(fln, line_pts_[i], p.pt_count);
+        int flow_w = pipe_w_ > 2 ? pipe_w_ - 2 : 1;
+        lv_obj_set_style_line_width(fln, flow_w, 0);
+        lv_obj_set_style_line_color(fln, lv_color_hex(0xFFFFFF), 0);
+        lv_obj_set_style_line_opa(fln, LV_OPA_80, 0);
+        lv_obj_set_style_line_dash_width(fln, tessera::ui::px(6), 0);
+        lv_obj_set_style_line_dash_gap(fln, tessera::ui::px(6), 0);
+        lv_obj_set_style_line_rounded(fln, true, 0);
+        lv_obj_remove_flag(fln, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_flag(fln, LV_OBJ_FLAG_HIDDEN);
+        pipe_flow_ln_[i] = fln;
+      }
     }
 
     // 2. Symbols
     int sym_sz = card_mode_ ? tessera::ui::mm(8) : tessera::ui::mm(6);
     if (sym_sz < 20) sym_sz = 20;
+    int mark_t = tessera::ui::px(3);
+    if (mark_t < 2) mark_t = 2;
+    int mark_l = sym_sz / 2;
+    if (mark_l < 6) mark_l = 6;
     for (int i = 0; i < doc_.symbol_count; ++i) {
       const SymbolRec &s = doc_.symbols[i];
       int sx = pad_ + (s.x * inner_w) / 100;
       int sy = pad_ + (s.y * inner_h) / 100;
+      int box_w = sym_sz;
+      int box_h = sym_sz;
+      symbol_box_dimensions(s.rot, sym_sz, box_w, box_h);
       lv_obj_t *box = tessera::ui::block(layer_, tessera::theme::KEY);
-      lv_obj_set_size(box, sym_sz, sym_sz);
-      lv_obj_set_pos(box, sx - sym_sz / 2, sy - sym_sz / 2);
+      lv_obj_set_size(box, box_w, box_h);
+      lv_obj_set_pos(box, sx - box_w / 2, sy - box_h / 2);
       if (s.act == 't' && s.entity_idx >= 0) tessera::ui::takes_taps(box);
+
+      // Directional orientation marker reflecting s.rot (0=0°, 1=90°, 2=180°, 3=270°).
+      lv_obj_t *mark = lv_obj_create(box);
+      lv_obj_remove_style_all(mark);
+      lv_obj_remove_flag(mark, LV_OBJ_FLAG_CLICKABLE);
+      lv_obj_remove_flag(mark, LV_OBJ_FLAG_SCROLLABLE);
+      lv_obj_set_style_bg_color(mark, lv_color_hex(0xFFFFFF), 0);
+      lv_obj_set_style_bg_opa(mark, LV_OPA_70, 0);
+      lv_obj_set_style_radius(mark, 1, 0);
+      switch (s.rot % 4) {
+        case 1:  // 90° (bottom)
+          lv_obj_set_size(mark, mark_l, mark_t);
+          lv_obj_align(mark, LV_ALIGN_BOTTOM_MID, 0, 0);
+          break;
+        case 2:  // 180° (left)
+          lv_obj_set_size(mark, mark_t, mark_l);
+          lv_obj_align(mark, LV_ALIGN_LEFT_MID, 0, 0);
+          break;
+        case 3:  // 270° (top)
+          lv_obj_set_size(mark, mark_l, mark_t);
+          lv_obj_align(mark, LV_ALIGN_TOP_MID, 0, 0);
+          break;
+        default:  // 0° (right)
+          lv_obj_set_size(mark, mark_t, mark_l);
+          lv_obj_align(mark, LV_ALIGN_RIGHT_MID, 0, 0);
+          break;
+      }
+
       lv_obj_t *lbl = tessera::ui::label(box, tessera::Font::BODY, tessera::theme::INK);
       lv_obj_center(lbl);
       tessera::ui::set_text(lbl, symbol_glyph(s.kind));
@@ -206,6 +259,32 @@ class SchematicView {
 
   void paint_states() {
     if (!doc_.valid || !layer_) return;
+    for (int i = 0; i < doc_.pipe_count; ++i) {
+      if (!pipe_ln_[i]) continue;
+      const PipeRec &p = doc_.pipes[i];
+      PipeFlow pf = evaluate_pipe_flow(p, states_);
+      if (pf == PipeFlow::FLOWING) {
+        lv_obj_set_style_line_color(pipe_ln_[i], medium_color(p.med), 0);
+        lv_obj_set_style_line_opa(pipe_ln_[i], LV_OPA_COVER, 0);
+        lv_obj_set_style_line_width(pipe_ln_[i], pipe_w_ + 1, 0);
+        if (pipe_flow_ln_[i]) lv_obj_remove_flag(pipe_flow_ln_[i], LV_OBJ_FLAG_HIDDEN);
+      } else if (pf == PipeFlow::IDLE) {
+        lv_obj_set_style_line_color(pipe_ln_[i], medium_color(p.med), 0);
+        lv_obj_set_style_line_opa(pipe_ln_[i], LV_OPA_50, 0);
+        lv_obj_set_style_line_width(pipe_ln_[i], pipe_w_, 0);
+        if (pipe_flow_ln_[i]) lv_obj_add_flag(pipe_flow_ln_[i], LV_OBJ_FLAG_HIDDEN);
+      } else if (pf == PipeFlow::UNAVAILABLE) {
+        lv_obj_set_style_line_color(pipe_ln_[i], lv_color_hex(0x78909C), 0);
+        lv_obj_set_style_line_opa(pipe_ln_[i], LV_OPA_30, 0);
+        lv_obj_set_style_line_width(pipe_ln_[i], pipe_w_, 0);
+        if (pipe_flow_ln_[i]) lv_obj_add_flag(pipe_flow_ln_[i], LV_OBJ_FLAG_HIDDEN);
+      } else {
+        lv_obj_set_style_line_color(pipe_ln_[i], medium_color(p.med), 0);
+        lv_obj_set_style_line_opa(pipe_ln_[i], LV_OPA_COVER, 0);
+        lv_obj_set_style_line_width(pipe_ln_[i], pipe_w_, 0);
+        if (pipe_flow_ln_[i]) lv_obj_add_flag(pipe_flow_ln_[i], LV_OBJ_FLAG_HIDDEN);
+      }
+    }
     for (int i = 0; i < doc_.symbol_count; ++i) {
       if (!sym_box_[i] || !sym_lbl_[i]) continue;
       Look lk = evaluate_symbol_look(doc_.symbols[i], states_);
@@ -248,11 +327,14 @@ class SchematicView {
   int width_ = 0;
   int height_ = 0;
   int pad_ = 8;
+  int pipe_w_ = 3;
   bool card_mode_ = false;
   char schema_str_[1280] = {};
   SchemaDoc doc_;
   EntityState states_[MAX_ENTITIES];
   lv_point_precise_t line_pts_[MAX_PIPES][MAX_PIPE_PTS] = {};
+  lv_obj_t *pipe_ln_[MAX_PIPES] = {};
+  lv_obj_t *pipe_flow_ln_[MAX_PIPES] = {};
   lv_obj_t *sym_box_[MAX_SYMBOLS] = {};
   lv_obj_t *sym_lbl_[MAX_SYMBOLS] = {};
   lv_obj_t *val_lbl_[MAX_LABELS] = {};

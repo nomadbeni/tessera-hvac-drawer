@@ -45,12 +45,15 @@ int main() {
   std::strcpy(st[0].entity_id, "switch.pump");
   std::strcpy(st[0].state, "on");
   st[1].present = true;
+  std::strcpy(st[1].entity_id, "climate.boiler");
   std::strcpy(st[1].state, "heat");
   std::strcpy(st[1].hvac_action, "heating");
   st[2].present = true;
+  std::strcpy(st[2].entity_id, "sensor.supply_temp");
   std::strcpy(st[2].state, "54.26");
   std::strcpy(st[2].unit, "°C");
   st[3].present = true;
+  std::strcpy(st[3].entity_id, "binary_sensor.pump_fault");
   std::strcpy(st[3].state, "off");
   std::strcpy(st[3].device_class, "problem");
 
@@ -62,6 +65,99 @@ int main() {
   std::strcpy(st[3].state, "on");
   assert(is_alarm_active(st[3]));
   assert(evaluate_symbol_look(doc.symbols[1], st) == Look::FAULT);
+
+  // TES-01: binary_sensor without problem device_class must NOT trigger alarm.
+  EntityState plain_bs{};
+  plain_bs.present = true;
+  std::strcpy(plain_bs.entity_id, "binary_sensor.flow_switch");
+  std::strcpy(plain_bs.state, "on");
+  assert(!is_alarm_active(plain_bs));
+
+  std::strcpy(plain_bs.device_class, "running");
+  assert(!is_alarm_active(plain_bs));
+
+  const char *problem_classes[] = {"problem", "safety", "smoke", "gas", "moisture", "heat"};
+  for (const char *dc : problem_classes) {
+    std::strcpy(plain_bs.device_class, dc);
+    assert(is_alarm_active(plain_bs));
+  }
+  std::strcpy(plain_bs.state, "off");
+  assert(!is_alarm_active(plain_bs));
+
+  // Non-binary_sensor entities must not trigger alarm even with state "on" or "fault".
+  EntityState non_bs{};
+  non_bs.present = true;
+  std::strcpy(non_bs.entity_id, "switch.pump");
+  std::strcpy(non_bs.state, "on");
+  std::strcpy(non_bs.device_class, "problem");
+  assert(!is_alarm_active(non_bs));
+
+  EntityState fault_sensor{};
+  fault_sensor.present = true;
+  std::strcpy(fault_sensor.entity_id, "sensor.boiler_status");
+  std::strcpy(fault_sensor.state, "fault");
+  assert(!is_alarm_active(fault_sensor));
+
+  // TES-02: Climate state=="heat"/"cool" with hvac_action=="idle" or empty must be STOPPED.
+  std::strcpy(st[1].hvac_action, "idle");
+  assert(evaluate_symbol_look(doc.symbols[0], st) == Look::STOPPED);
+  st[1].hvac_action[0] = '\0';
+  assert(evaluate_symbol_look(doc.symbols[0], st) == Look::STOPPED);
+  std::strcpy(st[1].state, "cool");
+  std::strcpy(st[1].hvac_action, "cooling");
+  assert(evaluate_symbol_look(doc.symbols[0], st) == Look::COOLING);
+  std::strcpy(st[1].hvac_action, "idle");
+  assert(evaluate_symbol_look(doc.symbols[0], st) == Look::STOPPED);
+  std::strcpy(st[1].hvac_action, "defrosting");
+  assert(evaluate_symbol_look(doc.symbols[0], st) == Look::COOLING);
+  std::strcpy(st[1].state, "heat");
+  std::strcpy(st[1].hvac_action, "heating");
+
+  // TES-02: Positive numeric sensor must NOT automatically evaluate to RUNNING.
+  SymbolRec temp_sym{};
+  temp_sym.entity_idx = 2;
+  assert(evaluate_symbol_look(temp_sym, st) == Look::STOPPED);
+
+  // TES-02: binary_sensor directly bound to symbol (problem class -> FAULT, plain -> RUNNING).
+  st[4].present = true;
+  std::strcpy(st[4].entity_id, "binary_sensor.pump_run");
+  std::strcpy(st[4].state, "on");
+  SymbolRec bs_sym{};
+  bs_sym.entity_idx = 4;
+  assert(evaluate_symbol_look(bs_sym, st) == Look::RUNNING);
+  std::strcpy(st[4].device_class, "problem");
+  assert(evaluate_symbol_look(bs_sym, st) == Look::FAULT);
+
+  // TES-03: Symbol rotation helpers.
+  assert(symbol_rotation_deg(0) == 0);
+  assert(symbol_rotation_deg(1) == 90);
+  assert(symbol_rotation_deg(2) == 180);
+  assert(symbol_rotation_deg(3) == 270);
+  int bw = 0, bh = 0;
+  symbol_box_dimensions(0, 24, bw, bh);
+  assert(bw == 28 && bh == 24);
+  symbol_box_dimensions(1, 24, bw, bh);
+  assert(bw == 24 && bh == 28);
+  symbol_box_dimensions(2, 24, bw, bh);
+  assert(bw == 28 && bh == 24);
+  symbol_box_dimensions(3, 24, bw, bh);
+  assert(bw == 24 && bh == 28);
+
+  // TES-04: Pipe flow evaluation.
+  assert(evaluate_pipe_flow(doc.pipes[0], st) == PipeFlow::FLOWING);  // switch.pump == "on"
+  assert(evaluate_pipe_flow(doc.pipes[1], st) == PipeFlow::NONE);     // unbound pipe
+  std::strcpy(st[0].state, "off");
+  assert(evaluate_pipe_flow(doc.pipes[0], st) == PipeFlow::IDLE);
+  std::strcpy(st[0].state, "unavailable");
+  assert(evaluate_pipe_flow(doc.pipes[0], st) == PipeFlow::UNAVAILABLE);
+  std::strcpy(st[0].state, "on");
+
+  PipeRec num_pipe{};
+  num_pipe.flow_idx = 2;  // sensor.supply_temp == "54.26"
+  assert(evaluate_pipe_flow(num_pipe, st) == PipeFlow::FLOWING);
+  std::strcpy(st[2].state, "0");
+  assert(evaluate_pipe_flow(num_pipe, st) == PipeFlow::IDLE);
+  std::strcpy(st[2].state, "54.26");
 
   // 3. Label formatting.
   char buf[32];
