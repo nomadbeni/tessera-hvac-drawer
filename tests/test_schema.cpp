@@ -180,7 +180,8 @@ static void test_chunks() {
     // a different medium letter, padded with empty records.
     full_items[i] = std::string("P") + static_cast<char>('a' + i) + "0000zz00" + std::string(CHUNK_CHARS - 10, ';');
   }
-  full_items[0].replace(0, 8, "v2;r=100");
+  // The first item carries only the header (the pipe record would run into "r=100").
+  full_items[0] = std::string("v2;r=100") + std::string(CHUNK_CHARS - 8, ';');
   for (int i = 0; i < MAX_CHUNKS; ++i) full[i] = full_items[i].c_str();
   CHECK(parse_schema_chunks(full, MAX_CHUNKS, buf, sizeof(buf), doc) == ParseError::OK);
 }
