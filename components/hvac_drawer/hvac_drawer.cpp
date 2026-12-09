@@ -1,6 +1,7 @@
 #include "hvac_drawer.h"
 
 #include <cstring>
+#include <string>
 
 namespace hvac_drawer {
 
@@ -36,6 +37,13 @@ tessera::Tone look_tone(Look look) {
   }
 }
 
+// FNV-1a over the schema option, to rebuild only when it really changed.
+uint32_t fnv1a(uint32_t h, const char *s) {
+  if (!s) return (h ^ 0xFFu) * 16777619u;  // a non-text list item
+  for (; *s; ++s) h = (h ^ static_cast<uint8_t>(*s)) * 16777619u;
+  return (h ^ 0x1Fu) * 16777619u;  // item separator
+}
+
 void copy_str(char *dst, size_t dst_sz, const char *src) {
   if (!dst_sz) return;
   if (!src) {
@@ -65,12 +73,7 @@ class SchematicView {
 
   void update(JsonObjectConst data) {
     JsonObjectConst opts = data["options"];
-    const char *raw = opts["schema"] | "";
-
-    if (std::strcmp(raw, schema_str_) != 0) {
-      copy_str(schema_str_, sizeof(schema_str_), raw);
-      rebuild();
-    }
+    load_schema(opts["schema"]);
 
     JsonObjectConst entities = data["entities"];
     for (int i = 0; i < MAX_ENTITIES; ++i) {
@@ -95,7 +98,9 @@ class SchematicView {
   bool handle_tap(int tap_x, int tap_y) const {
     if (!doc_.valid) return false;
     int hit_r = card_mode_ ? tessera::ui::mm(6) : tessera::ui::mm(5);
-    int idx = hit_test_symbol(doc_, tap_x, tap_y, width_, height_, pad_, hit_r);
+    if (hit_r < sym_sz_ / 2) hit_r = sym_sz_ / 2;
+    // Same uniform, centred mapping as the drawing (issue #4).
+    int idx = hit_test_symbol(doc_, vp_, tap_x, tap_y, hit_r);
     if (idx < 0) return false;
     const SymbolRec &s = doc_.symbols[idx];
     if (s.entity_idx < 0 || s.entity_idx >= MAX_ENTITIES) return false;
@@ -106,6 +111,46 @@ class SchematicView {
   }
 
  private:
+  // The schema option is a text list (multiple: 16, issue #2): its items are joined in
+  // order. A plain text (not a list) is taken as an already joined schema, as the
+  // reference parser does. Rebuilds only when the option changed.
+  void load_schema(JsonVariantConst sv) {
+    const char *chunks[MAX_CHUNKS] = {};
+    int count = 0;
+    uint32_t h = 2166136261u;
+    bool is_list = sv.is<JsonArrayConst>();
+    const char *plain = nullptr;
+    if (is_list) {
+      for (JsonVariantConst item : sv.as<JsonArrayConst>()) {
+        const char *t = item.is<const char *>() ? item.as<const char *>() : nullptr;
+        if (count < MAX_CHUNKS) chunks[count] = t;
+        ++count;
+        h = fnv1a(h, t);
+      }
+    } else {
+      plain = sv.is<const char *>() ? sv.as<const char *>() : "";
+      h = fnv1a(h ^ 0x5Au, plain);
+    }
+    if (schema_loaded_ && h == schema_hash_ && count == schema_count_) return;
+    schema_loaded_ = true;
+    schema_hash_ = h;
+    schema_count_ = count;
+
+    // One scratch buffer for every view: the joined text is only needed while parsing,
+    // and on_state runs on the single ESPHome loop task.
+    static char scratch[SCHEMA_BUF_BYTES];
+    if (is_list) {
+      parse_schema_chunks(chunks, count, scratch, sizeof(scratch), doc_);
+    } else if (std::strlen(plain) >= sizeof(scratch)) {
+      doc_ = SchemaDoc{};
+      doc_.error = ParseError::TOO_BIG;
+    } else {
+      copy_str(scratch, sizeof(scratch), plain);
+      parse_schema(scratch, doc_);
+    }
+    rebuild();
+  }
+
   void clear_drawn() {
     if (layer_) {
       lv_obj_delete(layer_);
@@ -119,15 +164,21 @@ class SchematicView {
 
   void rebuild() {
     clear_drawn();
-    if (!schema_str_[0]) {
-      doc_ = SchemaDoc{};
+    if (!doc_.valid) {
+      // Nothing is drawn for an invalid schema; the status line says why (error code
+      // as in docs/TESSERA.md, so it can be looked up).
       lv_obj_remove_flag(status_, LV_OBJ_FLAG_HIDDEN);
-      tessera::ui::set_text(status_, plugin_->text("empty"));
-      return;
-    }
-    if (!parse_hvac_schema(schema_str_, doc_)) {
-      lv_obj_remove_flag(status_, LV_OBJ_FLAG_HIDDEN);
-      tessera::ui::set_text(status_, plugin_->text("bad_schema"));
+      if (doc_.error == ParseError::EMPTY) {
+        tessera::ui::set_text(status_, plugin_->text("empty"));
+      } else if (doc_.error == ParseError::LEGACY_V1) {
+        tessera::ui::set_text(status_, plugin_->text("legacy_v1"));
+      } else {
+        std::string msg = plugin_->text("bad_schema");
+        msg += " (";
+        msg += parse_error_code(doc_.error);
+        msg += ")";
+        tessera::ui::set_text(status_, msg.c_str());
+      }
       return;
     }
 
@@ -139,16 +190,16 @@ class SchematicView {
     lv_obj_remove_flag(layer_, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_remove_flag(layer_, LV_OBJ_FLAG_SCROLLABLE);
 
-    int inner_w = width_ - 2 * pad_;
-    int inner_h = height_ - 2 * pad_;
+    // One uniform scale from the drawing's aspect ratio, centred (issue #4).
+    vp_ = fit_viewport(doc_.ratio, width_, height_, pad_);
     pipe_w_ = card_mode_ ? tessera::ui::px(4) : tessera::ui::px(3);
 
     // 1. Pipes
     for (int i = 0; i < doc_.pipe_count; ++i) {
       const PipeRec &p = doc_.pipes[i];
       for (int k = 0; k < p.pt_count; ++k) {
-        line_pts_[i][k].x = static_cast<lv_value_precise_t>(pad_ + (p.pts[k].x * inner_w) / 100);
-        line_pts_[i][k].y = static_cast<lv_value_precise_t>(pad_ + (p.pts[k].y * inner_h) / 100);
+        line_pts_[i][k].x = static_cast<lv_value_precise_t>(map_x(vp_, p.pts[k].x));
+        line_pts_[i][k].y = static_cast<lv_value_precise_t>(map_y(vp_, p.pts[k].y));
       }
       lv_obj_t *ln = lv_line_create(layer_);
       lv_line_set_points(ln, line_pts_[i], p.pt_count);
@@ -176,16 +227,20 @@ class SchematicView {
     }
 
     // 2. Symbols
-    int sym_sz = card_mode_ ? tessera::ui::mm(8) : tessera::ui::mm(6);
+    // Symbol size follows the drawing scale, never below a touch-friendly minimum.
+    int sym_min = card_mode_ ? tessera::ui::mm(8) : tessera::ui::mm(7);
+    int sym_max = card_mode_ ? tessera::ui::mm(14) : tessera::ui::mm(10);
+    int sym_sz = symbol_size_px(vp_, sym_min, sym_max);
     if (sym_sz < 20) sym_sz = 20;
+    sym_sz_ = sym_sz;
     int mark_t = tessera::ui::px(3);
     if (mark_t < 2) mark_t = 2;
     int mark_l = sym_sz / 2;
     if (mark_l < 6) mark_l = 6;
     for (int i = 0; i < doc_.symbol_count; ++i) {
       const SymbolRec &s = doc_.symbols[i];
-      int sx = pad_ + (s.x * inner_w) / 100;
-      int sy = pad_ + (s.y * inner_h) / 100;
+      int sx = map_x(vp_, s.x);
+      int sy = map_y(vp_, s.y);
       int box_w = sym_sz;
       int box_h = sym_sz;
       symbol_box_dimensions(s.rot, sym_sz, box_w, box_h);
@@ -231,8 +286,8 @@ class SchematicView {
     // 3. Labels
     for (int i = 0; i < doc_.label_count; ++i) {
       const LabelRec &l = doc_.labels[i];
-      int lx = pad_ + (l.x * inner_w) / 100;
-      int ly = pad_ + (l.y * inner_h) / 100;
+      int lx = map_x(vp_, l.x);
+      int ly = map_y(vp_, l.y);
       lv_obj_t *lbl = tessera::ui::label(layer_, tessera::Font::BODY, tessera::theme::INK);
       lv_obj_set_pos(lbl, lx - tessera::ui::px(18), ly - tessera::ui::line_height(tessera::Font::BODY) / 2);
       tessera::ui::set_text(lbl, "-");
@@ -244,8 +299,8 @@ class SchematicView {
     if (bell_sz < 18) bell_sz = 18;
     for (int i = 0; i < doc_.bell_count; ++i) {
       const BellRec &b = doc_.bells[i];
-      int bx = pad_ + (b.x * inner_w) / 100;
-      int by = pad_ + (b.y * inner_h) / 100;
+      int bx = map_x(vp_, b.x);
+      int by = map_y(vp_, b.y);
       lv_obj_t *box = tessera::ui::block(layer_, tessera::theme::KEY);
       lv_obj_set_size(box, bell_sz, bell_sz);
       lv_obj_set_pos(box, bx - bell_sz / 2, by - bell_sz / 2);
@@ -301,17 +356,14 @@ class SchematicView {
       if (!val_lbl_[i]) continue;
       int8_t idx = doc_.labels[i].entity_idx;
       if (idx < 0 || idx >= MAX_ENTITIES) continue;
-      char buf[32];
+      char buf[64];
       format_label_text(doc_.labels[i], states_[idx], buf, sizeof(buf));
       tessera::ui::set_text(val_lbl_[i], buf);
     }
     for (int i = 0; i < doc_.bell_count; ++i) {
       if (!bell_box_[i] || !bell_lbl_[i]) continue;
-      int active = 0;
-      for (int k = 0; k < doc_.bells[i].count; ++k) {
-        int8_t idx = doc_.bells[i].entity_idxs[k];
-        if (idx >= 0 && idx < MAX_ENTITIES && is_alarm_active(states_[idx])) active++;
-      }
+      // Counts real alarms, and unavailable entities when the bell has ",u".
+      int active = bell_active_count(doc_.bells[i], states_);
       tessera::ui::set_fill(bell_box_[i], active > 0 ? tessera::Tone::ALERT : tessera::Tone::NORMAL, tessera::theme::KEY);
       char buf[12];
       if (active > 0) std::snprintf(buf, sizeof(buf), "!%d", active);
@@ -329,8 +381,12 @@ class SchematicView {
   int pad_ = 8;
   int pipe_w_ = 3;
   bool card_mode_ = false;
-  char schema_str_[1280] = {};
+  bool schema_loaded_ = false;
+  uint32_t schema_hash_ = 0;
+  int schema_count_ = 0;
   SchemaDoc doc_;
+  Viewport vp_;
+  int sym_sz_ = 20;
   EntityState states_[MAX_ENTITIES];
   lv_point_precise_t line_pts_[MAX_PIPES][MAX_PIPE_PTS] = {};
   lv_obj_t *pipe_ln_[MAX_PIPES] = {};

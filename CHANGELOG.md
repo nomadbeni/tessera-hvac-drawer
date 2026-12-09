@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.2.0] – Unreleased
+
+### Changed
+- **Formátum: `hvac-tessera-v2`** (a kártya `docs/TESSERA.md` 4. pontja): `v2;r=<képarány>` fejléc, kétjegyű 36-os számrendszerű koordináták (0–1295), `P`/`S`/`L`/`B` rekordok. Az értelmező hibakódjai megegyeznek a kártya referencia-értelmezőjéével (`edParseTessera()`); a kapacitás-túllépés (`too_many_*`) hiba, nem csendes elhagyás.
+- **#2:** a `schema` opció szöveglista (`kind: text`, `multiple: 16`); a plugin az elemeket sorrendben összefűzi. Üres vagy nem szöveges elem `bad_chunk`, 64 karakternél hosszabb `chunk_too_long`, 16-nál több `too_many_chunks`.
+- **#4:** egységes, középre igazított lépték a fejléc képarányából (letterbox); a csövek, szimbólumok, feliratok, harangok és az érintésvizsgálat ugyanazt a leképezést használják. A szimbólumméret a léptéket követi, érintésbarát alsó korláttal (csempén `ui::mm(7)`).
+- Hibás sémánál a kijelző a hibakódot is kiírja.
+
+### Added
+- `u` jelző: a szimbólum riasztó entitásának, illetve `,u` esetén a harang entitásainak `unavailable`/`unknown` állapota is riasztás.
+- Közös tesztvektorok (`tests/fixtures/tessera-v2-vectors.json`, a kártya tárolójából másolva) és a `tools/gen_vectors.py` generátor; a CI ellenőrzi, hogy a generált fejléc naprakész.
+
+### Removed
+- A `hvac-tessera-v1` megjelenítése: a régi séma `legacy_v1` hibát ad („exportáld újra v2 formátumban”). A v1 nem hordozott képarányt, és a 64 karakteres szövegopción át nem juthatott el a kijelzőre.
+
 ## [0.1.0] – Unreleased
 
 ### Added

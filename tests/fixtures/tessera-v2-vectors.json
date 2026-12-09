@@ -1,0 +1,1575 @@
+{
+  "format": "hvac-tessera-v2",
+  "spec": "docs/TESSERA.md",
+  "about": "Shared test vectors for the ha-hvac-drawer exporter/parser (test/unit/tessera.test.mjs) and the C++ plugin parser. export[].expect.options is the exact Tessera options object; expect.parsed is the parse result of options.schema (coordinates raw 0..1295). parse_errors[].schema is a chunk list that must be rejected with the given error code. Regenerate expectations with UPDATE_TESSERA_VECTORS=1 node --test test/unit/tessera.test.mjs only after an intentional format change.",
+  "export": [
+    {
+      "name": "minimal_1to1",
+      "note": "Canvas 1295 x 1295, so card coordinates equal wire coordinates. Hand-checkable.",
+      "config": {
+        "canvas": {
+          "width": 1295,
+          "height": 1295
+        },
+        "pipes": [
+          {
+            "id": "p1",
+            "medium": "supply",
+            "points": [
+              [
+                0,
+                0
+              ],
+              [
+                1295,
+                0
+              ]
+            ]
+          }
+        ],
+        "symbols": [
+          {
+            "id": "s1",
+            "type": "pump",
+            "x": 36,
+            "y": 72,
+            "rotation": 90,
+            "entity": "switch.kazan_kor1_szivattyu",
+            "tap_action": {
+              "action": "toggle"
+            }
+          }
+        ],
+        "labels": [
+          {
+            "id": "l1",
+            "x": 100,
+            "y": 200,
+            "entity": "sensor.puffer_felso_homerseklet",
+            "precision": 1,
+            "suffix": "°C"
+          }
+        ],
+        "bells": [
+          {
+            "id": "b1",
+            "x": 1295,
+            "y": 1295,
+            "entities": [
+              "binary_sensor.kazan_hiba"
+            ],
+            "alarm_unavailable": true
+          }
+        ]
+      },
+      "expect": {
+        "ratio": 100,
+        "chunks": [
+          "v2;r=100;Ps0000zz00;Spu10201,0,t;L2s5k2,1,°C;Bzzzz1,u"
+        ],
+        "options": {
+          "schema": [
+            "v2;r=100;Ps0000zz00;Spu10201,0,t;L2s5k2,1,°C;Bzzzz1,u"
+          ],
+          "e1": "switch.kazan_kor1_szivattyu",
+          "e2": "binary_sensor.kazan_hiba",
+          "e3": "sensor.puffer_felso_homerseklet"
+        },
+        "warnings": [],
+        "parsed": {
+          "ok": true,
+          "version": 2,
+          "ratio": 100,
+          "pipes": [
+            {
+              "med": "s",
+              "pts": [
+                [
+                  0,
+                  0
+                ],
+                [
+                  1295,
+                  0
+                ]
+              ],
+              "flowIdx": -1
+            }
+          ],
+          "symbols": [
+            {
+              "kind": "pu",
+              "x": 36,
+              "y": 72,
+              "rot": 1,
+              "eIdx": 0,
+              "act": "t",
+              "alarmIdx": -1,
+              "alarmUnavail": false
+            }
+          ],
+          "labels": [
+            {
+              "x": 100,
+              "y": 200,
+              "eIdx": 2,
+              "prec": 1,
+              "unit": "°C"
+            }
+          ],
+          "bells": [
+            {
+              "x": 1295,
+              "y": 1295,
+              "eIdxs": [
+                1
+              ],
+              "unavail": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "wide_ratio_optional_fields",
+      "note": "800 x 300 canvas (r=267); flow index, alarm-only symbol with unavailable flag, unbound symbol, label with unit but no precision.",
+      "config": {
+        "canvas": {
+          "width": 800,
+          "height": 300
+        },
+        "pipes": [
+          {
+            "id": "p1",
+            "medium": "return",
+            "points": [
+              [
+                0,
+                150
+              ],
+              [
+                400,
+                150
+              ],
+              [
+                400,
+                300
+              ]
+            ],
+            "flow": "binary_sensor.kor1_aramlas"
+          },
+          {
+            "id": "p2",
+            "medium": "air_extract",
+            "points": [
+              [
+                10,
+                10
+              ],
+              [
+                10,
+                10
+              ],
+              [
+                790,
+                10
+              ]
+            ]
+          }
+        ],
+        "symbols": [
+          {
+            "id": "s1",
+            "type": "valve_3way_mix",
+            "x": 400,
+            "y": 150,
+            "rotation": 180,
+            "entity": "valve.kor1_kevero"
+          },
+          {
+            "id": "s2",
+            "type": "boiler_gas",
+            "x": 100,
+            "y": 150,
+            "alarm": {
+              "entity": "binary_sensor.kazan_hiba",
+              "alarm_unavailable": true
+            }
+          },
+          {
+            "id": "s3",
+            "type": "filter",
+            "x": 700,
+            "y": 10,
+            "rotation": 270
+          }
+        ],
+        "labels": [
+          {
+            "id": "l1",
+            "x": 600,
+            "y": 280,
+            "entity": "sensor.kor1_nyomas",
+            "suffix": " bar"
+          }
+        ],
+        "bells": [
+          {
+            "id": "b1",
+            "x": 780,
+            "y": 20,
+            "entities": [
+              "binary_sensor.kazan_hiba",
+              "binary_sensor.kor1_aramlas"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ratio": 267,
+        "chunks": [
+          "v2;r=267;Pr00i0i0i0i0zz,1;Pe0g17zj17;Sv3i0i02,2;Sbo4ii00,,,0,u;S",
+          "flvh173;Lqzxl3,,bar;Bz32e01"
+        ],
+        "options": {
+          "schema": [
+            "v2;r=267;Pr00i0i0i0i0zz,1;Pe0g17zj17;Sv3i0i02,2;Sbo4ii00,,,0,u;S",
+            "flvh173;Lqzxl3,,bar;Bz32e01"
+          ],
+          "e1": "binary_sensor.kazan_hiba",
+          "e2": "binary_sensor.kor1_aramlas",
+          "e3": "valve.kor1_kevero",
+          "e4": "sensor.kor1_nyomas"
+        },
+        "warnings": [],
+        "parsed": {
+          "ok": true,
+          "version": 2,
+          "ratio": 267,
+          "pipes": [
+            {
+              "med": "r",
+              "pts": [
+                [
+                  0,
+                  648
+                ],
+                [
+                  648,
+                  648
+                ],
+                [
+                  648,
+                  1295
+                ]
+              ],
+              "flowIdx": 1
+            },
+            {
+              "med": "e",
+              "pts": [
+                [
+                  16,
+                  43
+                ],
+                [
+                  1279,
+                  43
+                ]
+              ],
+              "flowIdx": -1
+            }
+          ],
+          "symbols": [
+            {
+              "kind": "v3",
+              "x": 648,
+              "y": 648,
+              "rot": 2,
+              "eIdx": 2,
+              "act": "n",
+              "alarmIdx": -1,
+              "alarmUnavail": false
+            },
+            {
+              "kind": "bo",
+              "x": 162,
+              "y": 648,
+              "rot": 0,
+              "eIdx": -1,
+              "act": "n",
+              "alarmIdx": 0,
+              "alarmUnavail": true
+            },
+            {
+              "kind": "fl",
+              "x": 1133,
+              "y": 43,
+              "rot": 3,
+              "eIdx": -1,
+              "act": "n",
+              "alarmIdx": -1,
+              "alarmUnavail": false
+            }
+          ],
+          "labels": [
+            {
+              "x": 971,
+              "y": 1209,
+              "eIdx": 3,
+              "prec": null,
+              "unit": "bar"
+            }
+          ],
+          "bells": [
+            {
+              "x": 1263,
+              "y": 86,
+              "eIdxs": [
+                0,
+                1
+              ],
+              "unavail": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "multi_chunk",
+      "note": "Enough records to span several 64-character chunks; chunk boundaries fall inside records.",
+      "config": {
+        "canvas": {
+          "width": 1200,
+          "height": 700
+        },
+        "pipes": [
+          {
+            "id": "p0",
+            "medium": "supply",
+            "points": [
+              [
+                50,
+                100
+              ],
+              [
+                600,
+                100
+              ],
+              [
+                1150,
+                100
+              ]
+            ]
+          },
+          {
+            "id": "p1",
+            "medium": "return",
+            "points": [
+              [
+                70,
+                100
+              ],
+              [
+                600,
+                140
+              ],
+              [
+                1150,
+                140
+              ]
+            ]
+          },
+          {
+            "id": "p2",
+            "medium": "supply",
+            "points": [
+              [
+                90,
+                100
+              ],
+              [
+                600,
+                180
+              ],
+              [
+                1150,
+                180
+              ]
+            ]
+          },
+          {
+            "id": "p3",
+            "medium": "return",
+            "points": [
+              [
+                110,
+                100
+              ],
+              [
+                600,
+                220
+              ],
+              [
+                1150,
+                220
+              ]
+            ]
+          },
+          {
+            "id": "p4",
+            "medium": "supply",
+            "points": [
+              [
+                130,
+                100
+              ],
+              [
+                600,
+                260
+              ],
+              [
+                1150,
+                260
+              ]
+            ]
+          },
+          {
+            "id": "p5",
+            "medium": "return",
+            "points": [
+              [
+                150,
+                100
+              ],
+              [
+                600,
+                300
+              ],
+              [
+                1150,
+                300
+              ]
+            ]
+          }
+        ],
+        "symbols": [
+          {
+            "id": "s0",
+            "type": "radiator",
+            "x": 150,
+            "y": 500,
+            "entity": "sensor.szoba_0_homerseklet"
+          },
+          {
+            "id": "s1",
+            "type": "radiator",
+            "x": 330,
+            "y": 500,
+            "entity": "sensor.szoba_1_homerseklet"
+          },
+          {
+            "id": "s2",
+            "type": "radiator",
+            "x": 510,
+            "y": 500,
+            "entity": "sensor.szoba_2_homerseklet"
+          },
+          {
+            "id": "s3",
+            "type": "radiator",
+            "x": 690,
+            "y": 500,
+            "entity": "sensor.szoba_3_homerseklet"
+          },
+          {
+            "id": "s4",
+            "type": "radiator",
+            "x": 870,
+            "y": 500,
+            "entity": "sensor.szoba_4_homerseklet"
+          },
+          {
+            "id": "s5",
+            "type": "radiator",
+            "x": 1050,
+            "y": 500,
+            "entity": "sensor.szoba_5_homerseklet"
+          }
+        ]
+      },
+      "expect": {
+        "ratio": 171,
+        "chunks": [
+          "v2;r=171;Ps1i55yh55;Pr2455i077yh77;Ps2p55i099yh99;Pr3b55i0bbyhbb",
+          ";Ps3w55i0ddyhdd;Pr4i55i0ffyhff;Sra4ipp0,0;Sra9wpp0,1;Srafapp0,2;",
+          "Srakppp0,3;Sraq3pp0,4;Sravhpp0,5"
+        ],
+        "options": {
+          "schema": [
+            "v2;r=171;Ps1i55yh55;Pr2455i077yh77;Ps2p55i099yh99;Pr3b55i0bbyhbb",
+            ";Ps3w55i0ddyhdd;Pr4i55i0ffyhff;Sra4ipp0,0;Sra9wpp0,1;Srafapp0,2;",
+            "Srakppp0,3;Sraq3pp0,4;Sravhpp0,5"
+          ],
+          "e1": "sensor.szoba_0_homerseklet",
+          "e2": "sensor.szoba_1_homerseklet",
+          "e3": "sensor.szoba_2_homerseklet",
+          "e4": "sensor.szoba_3_homerseklet",
+          "e5": "sensor.szoba_4_homerseklet",
+          "e6": "sensor.szoba_5_homerseklet"
+        },
+        "warnings": [],
+        "parsed": {
+          "ok": true,
+          "version": 2,
+          "ratio": 171,
+          "pipes": [
+            {
+              "med": "s",
+              "pts": [
+                [
+                  54,
+                  185
+                ],
+                [
+                  1241,
+                  185
+                ]
+              ],
+              "flowIdx": -1
+            },
+            {
+              "med": "r",
+              "pts": [
+                [
+                  76,
+                  185
+                ],
+                [
+                  648,
+                  259
+                ],
+                [
+                  1241,
+                  259
+                ]
+              ],
+              "flowIdx": -1
+            },
+            {
+              "med": "s",
+              "pts": [
+                [
+                  97,
+                  185
+                ],
+                [
+                  648,
+                  333
+                ],
+                [
+                  1241,
+                  333
+                ]
+              ],
+              "flowIdx": -1
+            },
+            {
+              "med": "r",
+              "pts": [
+                [
+                  119,
+                  185
+                ],
+                [
+                  648,
+                  407
+                ],
+                [
+                  1241,
+                  407
+                ]
+              ],
+              "flowIdx": -1
+            },
+            {
+              "med": "s",
+              "pts": [
+                [
+                  140,
+                  185
+                ],
+                [
+                  648,
+                  481
+                ],
+                [
+                  1241,
+                  481
+                ]
+              ],
+              "flowIdx": -1
+            },
+            {
+              "med": "r",
+              "pts": [
+                [
+                  162,
+                  185
+                ],
+                [
+                  648,
+                  555
+                ],
+                [
+                  1241,
+                  555
+                ]
+              ],
+              "flowIdx": -1
+            }
+          ],
+          "symbols": [
+            {
+              "kind": "ra",
+              "x": 162,
+              "y": 925,
+              "rot": 0,
+              "eIdx": 0,
+              "act": "n",
+              "alarmIdx": -1,
+              "alarmUnavail": false
+            },
+            {
+              "kind": "ra",
+              "x": 356,
+              "y": 925,
+              "rot": 0,
+              "eIdx": 1,
+              "act": "n",
+              "alarmIdx": -1,
+              "alarmUnavail": false
+            },
+            {
+              "kind": "ra",
+              "x": 550,
+              "y": 925,
+              "rot": 0,
+              "eIdx": 2,
+              "act": "n",
+              "alarmIdx": -1,
+              "alarmUnavail": false
+            },
+            {
+              "kind": "ra",
+              "x": 745,
+              "y": 925,
+              "rot": 0,
+              "eIdx": 3,
+              "act": "n",
+              "alarmIdx": -1,
+              "alarmUnavail": false
+            },
+            {
+              "kind": "ra",
+              "x": 939,
+              "y": 925,
+              "rot": 0,
+              "eIdx": 4,
+              "act": "n",
+              "alarmIdx": -1,
+              "alarmUnavail": false
+            },
+            {
+              "kind": "ra",
+              "x": 1133,
+              "y": 925,
+              "rot": 0,
+              "eIdx": 5,
+              "act": "n",
+              "alarmIdx": -1,
+              "alarmUnavail": false
+            }
+          ],
+          "labels": [],
+          "bells": []
+        }
+      }
+    },
+    {
+      "name": "example_hybrid_heating",
+      "note": "examples/hybrid-heating.yaml (acceptance: must fit the budget).",
+      "config_file": "examples/hybrid-heating.yaml",
+      "expect": {
+        "ratio": 171,
+        "chunks": [
+          "v2;r=171;Ps607m9l7m9leebeee,0;Pr608u6w8u,0;Pr838u908u90hhbehh,0;",
+          "Ps5emm6wmm,1;Ps83mm9lmm9leebeee,1;Pr5eooa7ooa7hhbehh,1;Pg3spp3st",
+          "b;Psdseeqzee;Prdshhwzhh;Prf0gmf0hh;Prgsgngshh;Psfldkflee;Psgseeg",
+          "s7ih37i,2;Psia7ijs7i,2;Prjs8ril8rilhh,2;Pdkz4mkz2z;Pwkmatkmdh;Ps",
+          "m7eem7llnell;Psolllp6ll,3;Psqellssllssmmtemm,3;Psrlkrrlll;Prnzmm",
+          "nzpp;Prtenns6nns6ppkzppkzhh,3;Psqzeeqz7qrl7q;Shp47880,9;Spu7i8u0",
+          ",0,t;Sbo47nn0,a;Spu7imm0,1,t;Stkclfy0;Stkf0fl0;Ssngsfu0,7;Ssnflc",
+          "r0,b;Sv2hp7i0,2,t;Stkkz7q0;Sv3nzll0;Spupsll0,3,t;Ssnrljy0;Sfhuln",
+          "50;Sv2s67q0;Sraul7q0;Sctulb20;Scty6330,8,n,8,u;Lflbxb,1;Lgsit7,1",
+          ",bar;Bvs33456;Bilit7"
+        ],
+        "options": {
+          "schema": [
+            "v2;r=171;Ps607m9l7m9leebeee,0;Pr608u6w8u,0;Pr838u908u90hhbehh,0;",
+            "Ps5emm6wmm,1;Ps83mm9lmm9leebeee,1;Pr5eooa7ooa7hhbehh,1;Pg3spp3st",
+            "b;Psdseeqzee;Prdshhwzhh;Prf0gmf0hh;Prgsgngshh;Psfldkflee;Psgseeg",
+            "s7ih37i,2;Psia7ijs7i,2;Prjs8ril8rilhh,2;Pdkz4mkz2z;Pwkmatkmdh;Ps",
+            "m7eem7llnell;Psolllp6ll,3;Psqellssllssmmtemm,3;Psrlkrrlll;Prnzmm",
+            "nzpp;Prtenns6nns6ppkzppkzhh,3;Psqzeeqz7qrl7q;Shp47880,9;Spu7i8u0",
+            ",0,t;Sbo47nn0,a;Spu7imm0,1,t;Stkclfy0;Stkf0fl0;Ssngsfu0,7;Ssnflc",
+            "r0,b;Sv2hp7i0,2,t;Stkkz7q0;Sv3nzll0;Spupsll0,3,t;Ssnrljy0;Sfhuln",
+            "50;Sv2s67q0;Sraul7q0;Sctulb20;Scty6330,8,n,8,u;Lflbxb,1;Lgsit7,1",
+            ",bar;Bvs33456;Bilit7"
+          ],
+          "e1": "switch.hp_kor_szivattyu",
+          "e2": "switch.kazan_kor1_szivattyu",
+          "e3": "valve.hmv_toltoszelep",
+          "e4": "switch.padlofutes_szivattyu",
+          "e5": "binary_sensor.hoszivattyu_hiba",
+          "e6": "binary_sensor.kazan_hiba",
+          "e7": "binary_sensor.kazan_gaz_szivargas",
+          "e8": "sensor.futes_nyomas",
+          "e9": "binary_sensor.hibrid_vezerlo_online",
+          "e10": "climate.hoszivattyu",
+          "e11": "switch.kazan_ego",
+          "e12": "sensor.kor_eloremeno_homerseklet"
+        },
+        "warnings": [
+          "entity_limit",
+          "confirmation_dropped",
+          "alarm_when_omitted",
+          "state_rules_omitted",
+          "position_omitted",
+          "manual_omitted",
+          "label_attribute_omitted",
+          "texts_omitted",
+          "pipe_style_omitted",
+          "pruned"
+        ],
+        "parsed": {
+          "ok": true,
+          "version": 2,
+          "ratio": 171,
+          "pipes": [
+            {
+              "med": "s",
+              "pts": [
+                [
+                  216,
+                  274
+                ],
+                [
+                  345,
+                  274
+                ],
+                [
+                  345,
+                  518
+                ],
+                [
+                  410,
+                  518
+                ]
+              ],
+              "flowIdx": 0
+            },
+            {
+              "med": "r",
+              "pts": [
+                [
+                  216,
+                  318
+                ],
+                [
+                  248,
+                  318
+                ]
+              ],
+              "flowIdx": 0
+            },
+            {
+              "med": "r",
+              "pts": [
+                [
+                  291,
+                  318
+                ],
+                [
+                  324,
+                  318
+                ],
+                [
+                  324,
+                  629
+                ],
+                [
+                  410,
+                  629
+                ]
+              ],
+              "flowIdx": 0
+            },
+            {
+              "med": "s",
+              "pts": [
+                [
+                  194,
+                  814
+                ],
+                [
+                  248,
+                  814
+                ]
+              ],
+              "flowIdx": 1
+            },
+            {
+              "med": "s",
+              "pts": [
+                [
+                  291,
+                  814
+                ],
+                [
+                  345,
+                  814
+                ],
+                [
+                  345,
+                  518
+                ],
+                [
+                  410,
+                  518
+                ]
+              ],
+              "flowIdx": 1
+            },
+            {
+              "med": "r",
+              "pts": [
+                [
+                  194,
+                  888
+                ],
+                [
+                  367,
+                  888
+                ],
+                [
+                  367,
+                  629
+                ],
+                [
+                  410,
+                  629
+                ]
+              ],
+              "flowIdx": 1
+            },
+            {
+              "med": "g",
+              "pts": [
+                [
+                  136,
+                  925
+                ],
+                [
+                  136,
+                  1055
+                ]
+              ],
+              "flowIdx": -1
+            },
+            {
+              "med": "s",
+              "pts": [
+                [
+                  496,
+                  518
+                ],
+                [
+                  971,
+                  518
+                ]
+              ],
+              "flowIdx": -1
+            },
+            {
+              "med": "r",
+              "pts": [
+                [
+                  496,
+                  629
+                ],
+                [
+                  1187,
+                  629
+                ]
+              ],
+              "flowIdx": -1
+            },
+            {
+              "med": "r",
+              "pts": [
+                [
+                  540,
+                  598
+                ],
+                [
+                  540,
+                  629
+                ]
+              ],
+              "flowIdx": -1
+            },
+            {
+              "med": "r",
+              "pts": [
+                [
+                  604,
+                  599
+                ],
+                [
+                  604,
+                  629
+                ]
+              ],
+              "flowIdx": -1
+            },
+            {
+              "med": "s",
+              "pts": [
+                [
+                  561,
+                  488
+                ],
+                [
+                  561,
+                  518
+                ]
+              ],
+              "flowIdx": -1
+            },
+            {
+              "med": "s",
+              "pts": [
+                [
+                  604,
+                  518
+                ],
+                [
+                  604,
+                  270
+                ],
+                [
+                  615,
+                  270
+                ]
+              ],
+              "flowIdx": 2
+            },
+            {
+              "med": "s",
+              "pts": [
+                [
+                  658,
+                  270
+                ],
+                [
+                  712,
+                  270
+                ]
+              ],
+              "flowIdx": 2
+            },
+            {
+              "med": "r",
+              "pts": [
+                [
+                  712,
+                  315
+                ],
+                [
+                  669,
+                  315
+                ],
+                [
+                  669,
+                  629
+                ]
+              ],
+              "flowIdx": 2
+            },
+            {
+              "med": "d",
+              "pts": [
+                [
+                  755,
+                  166
+                ],
+                [
+                  755,
+                  107
+                ]
+              ],
+              "flowIdx": -1
+            },
+            {
+              "med": "w",
+              "pts": [
+                [
+                  742,
+                  389
+                ],
+                [
+                  742,
+                  485
+                ]
+              ],
+              "flowIdx": -1
+            },
+            {
+              "med": "s",
+              "pts": [
+                [
+                  799,
+                  518
+                ],
+                [
+                  799,
+                  777
+                ],
+                [
+                  842,
+                  777
+                ]
+              ],
+              "flowIdx": -1
+            },
+            {
+              "med": "s",
+              "pts": [
+                [
+                  885,
+                  777
+                ],
+                [
+                  906,
+                  777
+                ]
+              ],
+              "flowIdx": 3
+            },
+            {
+              "med": "s",
+              "pts": [
+                [
+                  950,
+                  777
+                ],
+                [
+                  1036,
+                  777
+                ],
+                [
+                  1036,
+                  814
+                ],
+                [
+                  1058,
+                  814
+                ]
+              ],
+              "flowIdx": 3
+            },
+            {
+              "med": "s",
+              "pts": [
+                [
+                  993,
+                  747
+                ],
+                [
+                  993,
+                  777
+                ]
+              ],
+              "flowIdx": -1
+            },
+            {
+              "med": "r",
+              "pts": [
+                [
+                  863,
+                  814
+                ],
+                [
+                  863,
+                  925
+                ]
+              ],
+              "flowIdx": -1
+            },
+            {
+              "med": "r",
+              "pts": [
+                [
+                  1058,
+                  851
+                ],
+                [
+                  1014,
+                  851
+                ],
+                [
+                  1014,
+                  925
+                ],
+                [
+                  755,
+                  925
+                ],
+                [
+                  755,
+                  629
+                ]
+              ],
+              "flowIdx": 3
+            },
+            {
+              "med": "s",
+              "pts": [
+                [
+                  971,
+                  518
+                ],
+                [
+                  971,
+                  278
+                ],
+                [
+                  993,
+                  278
+                ]
+              ],
+              "flowIdx": -1
+            }
+          ],
+          "symbols": [
+            {
+              "kind": "hp",
+              "x": 151,
+              "y": 296,
+              "rot": 0,
+              "eIdx": 9,
+              "act": "n",
+              "alarmIdx": -1,
+              "alarmUnavail": false
+            },
+            {
+              "kind": "pu",
+              "x": 270,
+              "y": 318,
+              "rot": 0,
+              "eIdx": 0,
+              "act": "t",
+              "alarmIdx": -1,
+              "alarmUnavail": false
+            },
+            {
+              "kind": "bo",
+              "x": 151,
+              "y": 851,
+              "rot": 0,
+              "eIdx": 10,
+              "act": "n",
+              "alarmIdx": -1,
+              "alarmUnavail": false
+            },
+            {
+              "kind": "pu",
+              "x": 270,
+              "y": 814,
+              "rot": 0,
+              "eIdx": 1,
+              "act": "t",
+              "alarmIdx": -1,
+              "alarmUnavail": false
+            },
+            {
+              "kind": "tk",
+              "x": 453,
+              "y": 574,
+              "rot": 0,
+              "eIdx": -1,
+              "act": "n",
+              "alarmIdx": -1,
+              "alarmUnavail": false
+            },
+            {
+              "kind": "tk",
+              "x": 540,
+              "y": 561,
+              "rot": 0,
+              "eIdx": -1,
+              "act": "n",
+              "alarmIdx": -1,
+              "alarmUnavail": false
+            },
+            {
+              "kind": "sn",
+              "x": 604,
+              "y": 570,
+              "rot": 0,
+              "eIdx": 7,
+              "act": "n",
+              "alarmIdx": -1,
+              "alarmUnavail": false
+            },
+            {
+              "kind": "sn",
+              "x": 561,
+              "y": 459,
+              "rot": 0,
+              "eIdx": 11,
+              "act": "n",
+              "alarmIdx": -1,
+              "alarmUnavail": false
+            },
+            {
+              "kind": "v2",
+              "x": 637,
+              "y": 270,
+              "rot": 0,
+              "eIdx": 2,
+              "act": "t",
+              "alarmIdx": -1,
+              "alarmUnavail": false
+            },
+            {
+              "kind": "tk",
+              "x": 755,
+              "y": 278,
+              "rot": 0,
+              "eIdx": -1,
+              "act": "n",
+              "alarmIdx": -1,
+              "alarmUnavail": false
+            },
+            {
+              "kind": "v3",
+              "x": 863,
+              "y": 777,
+              "rot": 0,
+              "eIdx": -1,
+              "act": "n",
+              "alarmIdx": -1,
+              "alarmUnavail": false
+            },
+            {
+              "kind": "pu",
+              "x": 928,
+              "y": 777,
+              "rot": 0,
+              "eIdx": 3,
+              "act": "t",
+              "alarmIdx": -1,
+              "alarmUnavail": false
+            },
+            {
+              "kind": "sn",
+              "x": 993,
+              "y": 718,
+              "rot": 0,
+              "eIdx": -1,
+              "act": "n",
+              "alarmIdx": -1,
+              "alarmUnavail": false
+            },
+            {
+              "kind": "fh",
+              "x": 1101,
+              "y": 833,
+              "rot": 0,
+              "eIdx": -1,
+              "act": "n",
+              "alarmIdx": -1,
+              "alarmUnavail": false
+            },
+            {
+              "kind": "v2",
+              "x": 1014,
+              "y": 278,
+              "rot": 0,
+              "eIdx": -1,
+              "act": "n",
+              "alarmIdx": -1,
+              "alarmUnavail": false
+            },
+            {
+              "kind": "ra",
+              "x": 1101,
+              "y": 278,
+              "rot": 0,
+              "eIdx": -1,
+              "act": "n",
+              "alarmIdx": -1,
+              "alarmUnavail": false
+            },
+            {
+              "kind": "ct",
+              "x": 1101,
+              "y": 398,
+              "rot": 0,
+              "eIdx": -1,
+              "act": "n",
+              "alarmIdx": -1,
+              "alarmUnavail": false
+            },
+            {
+              "kind": "ct",
+              "x": 1230,
+              "y": 111,
+              "rot": 0,
+              "eIdx": 8,
+              "act": "n",
+              "alarmIdx": 8,
+              "alarmUnavail": true
+            }
+          ],
+          "labels": [
+            {
+              "x": 561,
+              "y": 429,
+              "eIdx": 11,
+              "prec": 1,
+              "unit": ""
+            },
+            {
+              "x": 604,
+              "y": 677,
+              "eIdx": 7,
+              "prec": 1,
+              "unit": "bar"
+            }
+          ],
+          "bells": [
+            {
+              "x": 1144,
+              "y": 111,
+              "eIdxs": [
+                4,
+                5,
+                6
+              ],
+              "unavail": false
+            },
+            {
+              "x": 669,
+              "y": 677,
+              "eIdxs": [
+                7
+              ],
+              "unavail": false
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "parse_errors": [
+    {
+      "error": "bad_version",
+      "schema": [
+        "v3;r=100"
+      ]
+    },
+    {
+      "error": "bad_ratio",
+      "schema": [
+        "v2"
+      ]
+    },
+    {
+      "error": "bad_ratio",
+      "schema": [
+        "v2;r=0"
+      ]
+    },
+    {
+      "error": "bad_ratio",
+      "schema": [
+        "v2;r=10000"
+      ]
+    },
+    {
+      "error": "bad_ratio",
+      "schema": [
+        "v2;r=0100"
+      ]
+    },
+    {
+      "error": "unknown_record",
+      "schema": [
+        "v2;r=100;X0000"
+      ]
+    },
+    {
+      "error": "bad_pipe",
+      "schema": [
+        "v2;r=100;Ps0000ZZ00"
+      ]
+    },
+    {
+      "error": "bad_pipe",
+      "schema": [
+        "v2;r=100;Ps0000zz0"
+      ]
+    },
+    {
+      "error": "bad_pipe",
+      "schema": [
+        "v2;r=100;Ps0000zz00,c"
+      ]
+    },
+    {
+      "error": "bad_pipe_pts",
+      "schema": [
+        "v2;r=100;Ps0000"
+      ]
+    },
+    {
+      "error": "bad_pipe_pts",
+      "schema": [
+        "v2;r=100;Ps000000000000000000000000000000000000"
+      ]
+    },
+    {
+      "error": "bad_symbol",
+      "schema": [
+        "v2;r=100;Spu00004"
+      ]
+    },
+    {
+      "error": "bad_symbol",
+      "schema": [
+        "v2;r=100;Spu0000"
+      ]
+    },
+    {
+      "error": "bad_symbol",
+      "schema": [
+        "v2;r=100;Spu00000,0,p"
+      ]
+    },
+    {
+      "error": "bad_symbol",
+      "schema": [
+        "v2;r=100;Spu00000,0,t,1,x"
+      ]
+    },
+    {
+      "error": "bad_act",
+      "schema": [
+        "v2;r=100;Spu00000,,t"
+      ]
+    },
+    {
+      "error": "bad_flag",
+      "schema": [
+        "v2;r=100;Spu00000,0,n,,u"
+      ]
+    },
+    {
+      "error": "bad_label",
+      "schema": [
+        "v2;r=100;L0000c"
+      ]
+    },
+    {
+      "error": "bad_label",
+      "schema": [
+        "v2;r=100;L00000,5"
+      ]
+    },
+    {
+      "error": "bad_label",
+      "schema": [
+        "v2;r=100;L00000,1,abcdefg"
+      ]
+    },
+    {
+      "error": "bad_bell",
+      "schema": [
+        "v2;r=100;B0000"
+      ]
+    },
+    {
+      "error": "bad_bell",
+      "schema": [
+        "v2;r=100;B00000,x"
+      ]
+    },
+    {
+      "error": "bad_bell",
+      "schema": [
+        "v2;r=100;B00000123456789ab0"
+      ]
+    },
+    {
+      "error": "too_many_symbols",
+      "schema": [
+        "v2;r=100;Spu00000;Spu00000;Spu00000;Spu00000;Spu00000;Spu00000;S",
+        "pu00000;Spu00000;Spu00000;Spu00000;Spu00000;Spu00000;Spu00000;Sp",
+        "u00000;Spu00000;Spu00000;Spu00000;Spu00000;Spu00000;Spu00000;Spu",
+        "00000;Spu00000;Spu00000;Spu00000;Spu00000;"
+      ]
+    },
+    {
+      "error": "chunk_too_long",
+      "schema": [
+        "v2;r=100;Ps0000zz00;Ps0000zz00;Ps0000zz00;Ps0000zz00;Ps0000zz00;Ps0000zz00;"
+      ]
+    },
+    {
+      "error": "too_many_chunks",
+      "schema": [
+        "v2;r=100",
+        ";",
+        ";",
+        ";",
+        ";",
+        ";",
+        ";",
+        ";",
+        ";",
+        ";",
+        ";",
+        ";",
+        ";",
+        ";",
+        ";",
+        ";",
+        ";"
+      ]
+    },
+    {
+      "error": "empty",
+      "schema": []
+    },
+    {
+      "error": "bad_chunk",
+      "schema": [
+        "v2;r=100;",
+        ""
+      ]
+    }
+  ]
+}

@@ -3,24 +3,21 @@ tiles:
     name: Boiler Circuit
     sizes: [3x2, 4x3]
     options:
-      schema: "v1;P:s,15.50-50.50-85.50,0;P:r,85.75-15.75;S:bo,15,50,0,1;S:pu,50,50,0,0,t,3;S:ra,85,50,0;L:32,32,2,1,°C;B:90,15,3"
+      # hvac-tessera-v2 text list (export vector "minimal_1to1" of ha-hvac-drawer).
+      schema:
+        - "v2;r=100;Ps0000zz00;Spu10201,0,t;L2s5k2,1,°C;Bzzzz1,u"
       e1: switch.kazan_kor1_szivattyu
-      e2: climate.kazan
-      e3: sensor.kazan_elore_homerseklet
-      e4: binary_sensor.kazan_hiba
+      e2: binary_sensor.kazan_hiba
+      e3: sensor.puffer_felso_homerseklet
 
 states:
   switch.kazan_kor1_szivattyu:
     state: "on"
-  climate.kazan:
-    state: "heat"
-    attributes:
-      hvac_action: "heating"
-  sensor.kazan_elore_homerseklet:
-    state: "54.2"
-    attributes:
-      unit_of_measurement: "°C"
   binary_sensor.kazan_hiba:
     state: "off"
     attributes:
       device_class: "problem"
+  sensor.puffer_felso_homerseklet:
+    state: "54.2"
+    attributes:
+      unit_of_measurement: "°C"

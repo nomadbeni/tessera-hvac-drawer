@@ -3,6 +3,7 @@
   "screen": {
     "empty": "Paste HVAC schema",
     "bad_schema": "Invalid HVAC schema",
+    "legacy_v1": "Old v1 schema: export it again as v2",
     "alarm_one": "1 alarm",
     "alarm_many": "{n} alarms",
     "ok": "All normal"
@@ -13,8 +14,8 @@
     "tile_name": "HVAC Schematic",
     "tile_example": "Live heating circuit with pump, boiler and temperatures",
     "card_name": "HVAC Schematic",
-    "opt_schema": "Compact schema (hvac-tessera-v1)",
-    "opt_schema_hint": "Paste the v1;... string from HVAC Drawer editor -> Import / Export -> Tessera.",
+    "opt_schema": "Compact schema (hvac-tessera-v2), one piece per item",
+    "opt_schema_hint": "Paste the lines of the v2;r=... export from HVAC Drawer editor -> Import / Export -> Tessera, one line per item, in order.",
     "opt_e1": "Entity e1",
     "opt_e2": "Entity e2",
     "opt_e3": "Entity e3",
