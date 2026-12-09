@@ -44,6 +44,7 @@ enum class ParseError : uint8_t {
   BAD_CHUNK,
   CHUNK_TOO_LONG,
   TOO_MANY_CHUNKS,
+  DUPLICATE_CHUNK,
   TOO_BIG,
   BAD_VERSION,
   LEGACY_V1,
@@ -69,6 +70,7 @@ inline const char *parse_error_code(ParseError e) {
     case ParseError::BAD_CHUNK: return "bad_chunk";
     case ParseError::CHUNK_TOO_LONG: return "chunk_too_long";
     case ParseError::TOO_MANY_CHUNKS: return "too_many_chunks";
+    case ParseError::DUPLICATE_CHUNK: return "duplicate_chunk";
     case ParseError::TOO_BIG: return "too_big";
     case ParseError::BAD_VERSION: return "bad_version";
     case ParseError::LEGACY_V1: return "legacy_v1";
@@ -239,6 +241,8 @@ inline bool parse_opt_idx(const char *s, size_t len, int8_t &out) {
 // Joins the schema list items in order, without separator, into out (NUL-terminated).
 // chunks[i] == nullptr stands for a non-text item. When count > MAX_CHUNKS nothing of
 // chunks is read (too_many_chunks), so the caller may pass the real item count.
+// Two identical items are duplicate_chunk: Tessera drops a list that holds a value twice,
+// so the exporter guarantees pairwise different items; this reports a violation.
 inline ParseError join_schema_chunks(const char *const chunks[], int count, char *out, size_t out_sz) {
   if (!out || out_sz == 0) return ParseError::TOO_BIG;
   out[0] = '\0';
@@ -247,6 +251,11 @@ inline ParseError join_schema_chunks(const char *const chunks[], int count, char
     const char *c = chunks[i];
     if (!c || !c[0]) return ParseError::BAD_CHUNK;
     if (utf8_char_count(c, std::strlen(c)) > static_cast<size_t>(CHUNK_CHARS)) return ParseError::CHUNK_TOO_LONG;
+  }
+  for (int i = 1; i < count; ++i) {
+    for (int j = 0; j < i; ++j) {
+      if (std::strcmp(chunks[i], chunks[j]) == 0) return ParseError::DUPLICATE_CHUNK;
+    }
   }
   size_t len = 0;
   for (int i = 0; i < count; ++i) {
@@ -736,19 +745,26 @@ inline void format_label_text(const LabelRec &l, const EntityState &e, char *out
   }
 }
 
-// Nearest interactive (toggle) symbol within radius_px of the tap, in the same
-// uniform mapping as the drawing (issue #4); -1 if none.
-inline int hit_test_symbol(const SchemaDoc &doc, const Viewport &vp, int tap_x, int tap_y, int radius_px) {
+// Nearest interactive (toggle) symbol whose drawn box (symbol_box_dimensions() around the
+// mapped centre, same uniform mapping as the drawing, issue #4), grown by slop_px on every
+// side, contains the tap; -1 if none. Overlaps go to the nearest centre.
+inline int hit_test_symbol(const SchemaDoc &doc, const Viewport &vp, int tap_x, int tap_y, int sym_sz, int slop_px) {
   if (!doc.valid || vp.dw <= 0 || vp.dh <= 0) return -1;
   int best = -1;
-  long long best_d2 = static_cast<long long>(radius_px) * radius_px;
+  long long best_d2 = 0;
   for (int i = 0; i < doc.symbol_count; ++i) {
     const SymbolRec &s = doc.symbols[i];
     if (s.act != 't' || s.entity_idx < 0) continue;
+    int box_w = sym_sz;
+    int box_h = sym_sz;
+    symbol_box_dimensions(s.rot, sym_sz, box_w, box_h);
     long long dx = tap_x - map_x(vp, s.x);
     long long dy = tap_y - map_y(vp, s.y);
+    long long ax = dx < 0 ? -dx : dx;
+    long long ay = dy < 0 ? -dy : dy;
+    if (ax > box_w / 2 + slop_px || ay > box_h / 2 + slop_px) continue;
     long long d2 = dx * dx + dy * dy;
-    if (d2 <= best_d2) {
+    if (best < 0 || d2 < best_d2) {
       best_d2 = d2;
       best = i;
     }

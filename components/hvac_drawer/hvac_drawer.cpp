@@ -97,10 +97,9 @@ class SchematicView {
   // Returns true if tap hit an interactive symbol and fired a HA toggle action.
   bool handle_tap(int tap_x, int tap_y) const {
     if (!doc_.valid) return false;
-    int hit_r = card_mode_ ? tessera::ui::mm(6) : tessera::ui::mm(5);
-    if (hit_r < sym_sz_ / 2) hit_r = sym_sz_ / 2;
-    // Same uniform, centred mapping as the drawing (issue #4).
-    int idx = hit_test_symbol(doc_, vp_, tap_x, tap_y, hit_r);
+    // The drawn symbol rectangle plus a small finger margin, same uniform, centred
+    // mapping as the drawing (issue #4).
+    int idx = hit_test_symbol(doc_, vp_, tap_x, tap_y, sym_sz_, tessera::ui::mm(2));
     if (idx < 0) return false;
     const SymbolRec &s = doc_.symbols[idx];
     if (s.entity_idx < 0 || s.entity_idx >= MAX_ENTITIES) return false;
@@ -136,16 +135,16 @@ class SchematicView {
     schema_hash_ = h;
     schema_count_ = count;
 
-    // One scratch buffer for every view: the joined text is only needed while parsing,
-    // and on_state runs on the single ESPHome loop task.
-    static char scratch[SCHEMA_BUF_BYTES];
+    // Per-view buffer (the view lives in PSRAM, not in internal RAM): the joined text is
+    // only needed while parsing.
+    char *scratch = scratch_;
     if (is_list) {
-      parse_schema_chunks(chunks, count, scratch, sizeof(scratch), doc_);
-    } else if (std::strlen(plain) >= sizeof(scratch)) {
+      parse_schema_chunks(chunks, count, scratch, sizeof(scratch_), doc_);
+    } else if (std::strlen(plain) >= sizeof(scratch_)) {
       doc_ = SchemaDoc{};
       doc_.error = ParseError::TOO_BIG;
     } else {
-      copy_str(scratch, sizeof(scratch), plain);
+      copy_str(scratch, sizeof(scratch_), plain);
       parse_schema(scratch, doc_);
     }
     rebuild();
@@ -384,6 +383,7 @@ class SchematicView {
   bool schema_loaded_ = false;
   uint32_t schema_hash_ = 0;
   int schema_count_ = 0;
+  char scratch_[SCHEMA_BUF_BYTES] = {};
   SchemaDoc doc_;
   Viewport vp_;
   int sym_sz_ = 20;

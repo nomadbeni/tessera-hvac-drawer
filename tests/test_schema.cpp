@@ -146,6 +146,18 @@ static void test_chunks() {
   CHECK(join_schema_chunks(with_null, 2, buf, sizeof(buf)) == ParseError::BAD_CHUNK);
   CHECK(join_schema_chunks(three, MAX_CHUNKS + 1, buf, sizeof(buf)) == ParseError::TOO_MANY_CHUNKS);
 
+  // Identical items are rejected (Tessera drops a list that holds a value twice).
+  const char *dup[] = {"v2;r=100", ";", ";"};
+  CHECK(join_schema_chunks(dup, 3, buf, sizeof(buf)) == ParseError::DUPLICATE_CHUNK);
+  const char *dup_far[] = {"v2;r=100", ";", "Ps0000zz00", ";"};
+  CHECK(join_schema_chunks(dup_far, 4, buf, sizeof(buf)) == ParseError::DUPLICATE_CHUNK);
+  CHECK(parse_schema_chunks(dup, 3, buf, sizeof(buf), doc) == ParseError::DUPLICATE_CHUNK);
+  CHECK(std::strcmp(parse_error_code(ParseError::DUPLICATE_CHUNK), "duplicate_chunk") == 0);
+  const char *dup_empty[] = {"", ""};  // an empty item is reported first
+  CHECK(join_schema_chunks(dup_empty, 2, buf, sizeof(buf)) == ParseError::BAD_CHUNK);
+  const char *distinct[] = {"v2;r=100", ";", ";;"};
+  CHECK(join_schema_chunks(distinct, 3, buf, sizeof(buf)) == ParseError::OK);
+
   // 64 code points per item, counted as code points: 64 x "°" (128 bytes) is fine, 65 is not.
   std::string deg64;
   for (int i = 0; i < 64; ++i) deg64 += "\302\260";
@@ -164,7 +176,9 @@ static void test_chunks() {
   std::string full_items[MAX_CHUNKS];
   const char *full[MAX_CHUNKS];
   for (int i = 0; i < MAX_CHUNKS; ++i) {
-    full_items[i] = std::string(CHUNK_CHARS, ';');
+    // Pairwise different items (identical ones are duplicate_chunk): a pipe record with
+    // a different medium letter, padded with empty records.
+    full_items[i] = std::string("P") + static_cast<char>('a' + i) + "0000zz00" + std::string(CHUNK_CHARS - 10, ';');
   }
   full_items[0].replace(0, 8, "v2;r=100");
   for (int i = 0; i < MAX_CHUNKS; ++i) full[i] = full_items[i].c_str();
@@ -290,7 +304,7 @@ static void test_scaling() {
       for (const auto &p : pts) {
         doc.symbols[0].x = static_cast<uint16_t>(p[0]);
         doc.symbols[0].y = static_cast<uint16_t>(p[1]);
-        CHECK_CTX(hit_test_symbol(doc, v, map_x(v, p[0]), map_y(v, p[1]), 1) == 0, ctx);
+        CHECK_CTX(hit_test_symbol(doc, v, map_x(v, p[0]), map_y(v, p[1]), 20, 0) == 0, ctx);
       }
     }
   }
@@ -301,17 +315,27 @@ static void test_scaling() {
   CHECK(parse_one("v2;r=200;Spuzz000,0,t", doc) == ParseError::OK);
   vp = fit_viewport(doc.ratio, 200, 200, 0);
   CHECK(map_x(vp, doc.symbols[0].x) == 200 && map_y(vp, doc.symbols[0].y) == 50);
-  CHECK(hit_test_symbol(doc, vp, 200, 50, 20) == 0);
-  CHECK(hit_test_symbol(doc, vp, 200, 0, 20) == -1);
+  CHECK(hit_test_symbol(doc, vp, 200, 50, 20, 0) == 0);
+  CHECK(hit_test_symbol(doc, vp, 200, 0, 20, 0) == -1);
+
+  // The hit area is the drawn rectangle (24 x 20 for rot 0, 20 x 24 for rot 1), plus slop.
+  CHECK(hit_test_symbol(doc, vp, 200 - 12, 50 + 10, 20, 0) == 0);   // rectangle corner
+  CHECK(hit_test_symbol(doc, vp, 200 - 13, 50, 20, 0) == -1);       // just outside (wide side)
+  CHECK(hit_test_symbol(doc, vp, 200, 50 + 11, 20, 0) == -1);       // just outside (tall side)
+  CHECK(hit_test_symbol(doc, vp, 200 - 13, 50 + 11, 20, 1) == 0);   // inside with slop
+  CHECK(parse_one("v2;r=200;Spuzz001,0,t", doc) == ParseError::OK);  // rot 1: 20 x 24
+  CHECK(hit_test_symbol(doc, vp, 200 - 11, 50, 20, 0) == -1);
+  CHECK(hit_test_symbol(doc, vp, 200 - 10, 50 + 12, 20, 0) == 0);
+  CHECK(parse_one("v2;r=200;Spuzz000,0,t", doc) == ParseError::OK);
 
   // Only interactive symbols are hit; the nearest one wins.
   CHECK(parse_one("v2;r=100;Spu00000,0,t;Spui0i00,1;Spujjjj0,2,t", doc) == ParseError::OK);
   vp = fit_viewport(doc.ratio, 1295, 1295, 0);
-  CHECK(hit_test_symbol(doc, vp, 648, 648, 100) == 2);  // symbol 1 is closer but not tappable
-  CHECK(hit_test_symbol(doc, vp, 10, 10, 30) == 0);
-  CHECK(hit_test_symbol(doc, vp, 1200, 10, 30) == -1);
+  CHECK(hit_test_symbol(doc, vp, 648, 648, 120, 0) == 2);  // symbol 1 is closer but not tappable
+  CHECK(hit_test_symbol(doc, vp, 10, 10, 30, 0) == 0);
+  CHECK(hit_test_symbol(doc, vp, 1200, 10, 30, 0) == -1);
   SchemaDoc invalid;
-  CHECK(hit_test_symbol(invalid, vp, 0, 0, 30) == -1);
+  CHECK(hit_test_symbol(invalid, vp, 0, 0, 30, 0) == -1);
 
   // Symbol size follows the frame, clamped to the touch minimum and a maximum.
   vp = fit_viewport(200, 200, 200, 10);  // 180 x 90
