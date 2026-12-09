@@ -18,6 +18,9 @@
 
 namespace hvac_drawer {
 
+// Capacities of the wire format (docs/TESSERA.md 4.3, the card's exporter keeps to them). Every LVGL object of the
+// view is made up front for them (Tessera rule 7), so they also set the tile's `memory` price (rule 8,
+// estimated_view_bytes() below).
 static constexpr int MAX_ENTITIES = 12;
 static constexpr int MAX_PIPES = 24;
 static constexpr int MAX_PIPE_PTS = 8;
@@ -705,28 +708,82 @@ inline void symbol_box_dimensions(uint8_t rot, int base_sz, int &out_w, int &out
   }
 }
 
-inline const char *symbol_glyph(const char kind[3]) {
-  if (std::strcmp(kind, "bo") == 0) return "BO";
-  if (std::strcmp(kind, "hp") == 0) return "HP";
-  if (std::strcmp(kind, "eh") == 0) return "EH";
-  if (std::strcmp(kind, "pv") == 0) return "PV";
-  if (std::strcmp(kind, "tk") == 0) return "TK";
-  if (std::strcmp(kind, "pu") == 0) return "P";
-  if (std::strcmp(kind, "v2") == 0) return "V2";
-  if (std::strcmp(kind, "v3") == 0) return "V3";
-  if (std::strcmp(kind, "ra") == 0) return "RAD";
-  if (std::strcmp(kind, "fh") == 0) return "FH";
-  if (std::strcmp(kind, "mf") == 0) return "MF";
-  if (std::strcmp(kind, "fn") == 0) return "FAN";
-  if (std::strcmp(kind, "dm") == 0) return "DM";
-  if (std::strcmp(kind, "ch") == 0) return "CH";
-  if (std::strcmp(kind, "hx") == 0) return "HX";
-  if (std::strcmp(kind, "fl") == 0) return "FL";
-  if (std::strcmp(kind, "sn") == 0) return "S";
-  if (std::strcmp(kind, "ct") == 0) return "CT";
-  if (std::strcmp(kind, "mt") == 0) return "M";
-  return "*";
+// The translation key (translations/*.json, "screen") of a symbol's short mark (Tessera rule 10: no words in code).
+inline const char *symbol_text_key(const char kind[3]) {
+  static const char *const KINDS[][2] = {
+      {"bo", "sym_bo"}, {"hp", "sym_hp"}, {"eh", "sym_eh"}, {"pv", "sym_pv"}, {"tk", "sym_tk"},
+      {"pu", "sym_pu"}, {"v2", "sym_v2"}, {"v3", "sym_v3"}, {"ra", "sym_ra"}, {"fh", "sym_fh"},
+      {"mf", "sym_mf"}, {"fn", "sym_fn"}, {"dm", "sym_dm"}, {"ch", "sym_ch"}, {"hx", "sym_hx"},
+      {"fl", "sym_fl"}, {"sn", "sym_sn"}, {"ct", "sym_ct"}, {"mt", "sym_mt"},
+  };
+  for (const auto &k : KINDS) {
+    if (std::strcmp(kind, k[0]) == 0) return k[1];
+  }
+  return "sym_unknown";
 }
+
+// How a pipe's medium is drawn (Tessera rule 1: a tone of the theme, never a colour number). The tone alone does not
+// tell media apart (on e-paper every tone prints as ink), so return-type media (return, DHW circulation, extract air)
+// are also drawn dashed, as on a paper HVAC drawing.
+enum class MediumTone : uint8_t { NORMAL, ACCENT, BUSY, ALERT, GOOD };
+
+struct MediumStyle {
+  MediumTone tone = MediumTone::NORMAL;
+  bool dashed = false;
+  bool muted = false;  // NORMAL drawn in the muted role instead of the subtle one
+};
+
+inline MediumStyle medium_style(char med) {
+  switch (med) {
+    case 's': return {MediumTone::ALERT, false, false};   // supply
+    case 'r': return {MediumTone::ACCENT, true, false};   // return
+    case 'd': return {MediumTone::BUSY, false, false};    // dhw
+    case 'c': return {MediumTone::BUSY, true, false};     // dhw circulation
+    case 'w': return {MediumTone::ACCENT, false, false};  // cold water
+    case 'g': return {MediumTone::BUSY, false, false};    // gas
+    case 'f': return {MediumTone::GOOD, false, false};    // refrigerant
+    case 'a': return {MediumTone::GOOD, false, false};    // air supply
+    case 'e': return {MediumTone::NORMAL, true, true};    // air extract
+    default:  return {MediumTone::NORMAL, false, false};  // generic
+  }
+}
+
+// ---- The tile's memory price (Tessera rule 8, issue #3) ---------------------------------
+
+// Every LVGL object of the view is made up front for the wire capacities (MAX_*, docs/TESSERA.md 4.3, the same as the
+// card's exporter), so the full capacity is the worst case and also the usual one. FIRMWARE_API.md's figures: an LVGL
+// label about 100 B, a block about 80 B; a line is an object with its points pointer and count, counted as 96 B.
+static constexpr int LV_LABEL_BYTES = 100;
+static constexpr int LV_BLOCK_BYTES = 80;
+static constexpr int LV_LINE_BYTES = 96;
+// The ESP32's lv_point_precise_t (two int32_t, LV_USE_FLOAT off) and pointer.
+static constexpr int CHIP_POINT_BYTES = 8;
+static constexpr int CHIP_POINTER_BYTES = 4;
+
+// The view's LVGL objects: one line per pipe (its flow is told by its width and opacity, not by a second line), a
+// block per symbol (its direction mark is a side of its border, not an object) with its text, a value label per label,
+// a block and a count per bell, the status text and the layer.
+inline constexpr int view_lvgl_bytes() {
+  return LV_LABEL_BYTES                                         // status text
+         + LV_BLOCK_BYTES                                       // layer
+         + MAX_PIPES * LV_LINE_BYTES                            // pipe
+         + MAX_SYMBOLS * (LV_BLOCK_BYTES + LV_LABEL_BYTES)      // box, text
+         + MAX_LABELS * LV_LABEL_BYTES                          // value labels
+         + MAX_BELLS * (LV_BLOCK_BYTES + LV_LABEL_BYTES);       // bell box, count
+}
+
+// What the view keeps besides its objects: the parsed schema, the entity states, the pipes' points, a pointer per
+// object and 64 B for its numbers. The schema's 1280 B join buffer is not kept: it lives only while parsing. The pure
+// structs have no pointers, so their sizeof is the same on the host and the chip; the view's own sizeof on the chip is
+// held to this figure by a static_assert in hvac_drawer.cpp.
+inline constexpr int view_object_count() { return 2 + MAX_PIPES + MAX_SYMBOLS * 2 + MAX_LABELS + MAX_BELLS * 2; }
+
+inline constexpr int view_member_bytes() {
+  return static_cast<int>(sizeof(SchemaDoc)) + static_cast<int>(sizeof(EntityState)) * MAX_ENTITIES +
+         MAX_PIPES * MAX_PIPE_PTS * CHIP_POINT_BYTES + view_object_count() * CHIP_POINTER_BYTES + 64;
+}
+
+inline constexpr int estimated_view_bytes() { return view_lvgl_bytes() + view_member_bytes(); }
 
 inline void format_label_text(const LabelRec &l, const EntityState &e, char *out, size_t out_sz) {
   if (is_unavailable_state(e)) {

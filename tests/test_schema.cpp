@@ -525,6 +525,57 @@ static void test_states() {
   CHECK(std::strcmp(text, "?") == 0);
 }
 
+// Issue #3: Tessera code rules (text keys, media told apart not by colour alone, an honest `memory`).
+static std::string read_file(const char *path) {
+  std::string out;
+  FILE *f = std::fopen(path, "rb");
+  if (!f) return out;
+  char buf[4096];
+  size_t n;
+  while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0) out.append(buf, n);
+  std::fclose(f);
+  return out;
+}
+
+// The `memory:` of the first tile in tessera-plugin.yaml (the tests run from the repository root).
+static int manifest_memory() {
+  std::string y = read_file("tessera-plugin.yaml");
+  size_t at = y.find("memory:");
+  if (at == std::string::npos) return -1;
+  return std::atoi(y.c_str() + at + 7);
+}
+
+static void test_code_rules() {
+  // Rule 10: every symbol kind has a text key, and both translations carry every key.
+  const char *kinds[] = {"bo", "hp", "eh", "pv", "tk", "pu", "v2", "v3", "ra", "fh",
+                         "mf", "fn", "dm", "ch", "hx", "fl", "sn", "ct", "mt", "zz"};
+  const std::string en = read_file("translations/en.json");
+  const std::string hu = read_file("translations/hu.json");
+  CHECK(!en.empty() && !hu.empty());
+  for (const char *k : kinds) {
+    const char *key = symbol_text_key(k);
+    CHECK_CTX(std::strncmp(key, "sym_", 4) == 0, k);
+    std::string quoted = std::string("\"") + key + "\":";
+    CHECK_CTX(en.find(quoted) != std::string::npos, key);
+    CHECK_CTX(hu.find(quoted) != std::string::npos, key);
+  }
+  CHECK(std::strcmp(symbol_text_key("zz"), "sym_unknown") == 0);
+
+  // Rule 1: return-type media are dashed as well as toned; supply and return differ in both.
+  CHECK(!medium_style('s').dashed && medium_style('r').dashed);
+  CHECK(medium_style('c').dashed && medium_style('e').dashed && !medium_style('d').dashed);
+  CHECK(medium_style('s').tone != medium_style('r').tone);
+
+  // Rule 8: the wire capacities stay those of docs/TESSERA.md (the card's exporter keeps to them), and the manifest's
+  // `memory` is at least the estimate for them and at most the 16384 B a plugin tile may state.
+  static_assert(MAX_PIPES == 24 && MAX_SYMBOLS == 24 && MAX_LABELS == 16 && MAX_BELLS == 6, "wire capacities");
+  const int estimate = estimated_view_bytes();
+  const int memory = manifest_memory();
+  std::printf("test_schema: estimated tile memory %d B (manifest memory: %d B)\n", estimate, memory);
+  CHECK(memory >= estimate);
+  CHECK(memory <= 16384);
+}
+
 int main() {
   test_export_vectors();
   test_parse_error_vectors();
@@ -533,6 +584,7 @@ int main() {
   test_scaling();
   test_alarms();
   test_states();
+  test_code_rules();
   if (g_failures) {
     std::printf("test_schema: %d of %d checks FAILED\n", g_failures, g_checks);
     return EXIT_FAILURE;
