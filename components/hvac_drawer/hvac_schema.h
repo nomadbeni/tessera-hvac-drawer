@@ -12,12 +12,14 @@
 
 namespace hvac_drawer {
 
+// Capacities: every LVGL object of the view is made up front for these (Tessera rule 7), so they set the tile's
+// `memory` price (rule 8, see estimated_view_bytes() below). Items of a schema beyond them are skipped by the parser.
 static constexpr int MAX_ENTITIES = 12;
-static constexpr int MAX_PIPES = 24;
+static constexpr int MAX_PIPES = 16;
 static constexpr int MAX_PIPE_PTS = 8;
-static constexpr int MAX_SYMBOLS = 24;
-static constexpr int MAX_LABELS = 16;
-static constexpr int MAX_BELLS = 6;
+static constexpr int MAX_SYMBOLS = 16;
+static constexpr int MAX_LABELS = 12;
+static constexpr int MAX_BELLS = 4;
 static constexpr int MAX_BELL_ENTITIES = 12;
 
 enum class Look : uint8_t {
@@ -364,28 +366,95 @@ inline void symbol_box_dimensions(uint8_t rot, int base_sz, int &out_w, int &out
   }
 }
 
-inline const char *symbol_glyph(const char kind[3]) {
-  if (std::strcmp(kind, "bo") == 0) return "BO";
-  if (std::strcmp(kind, "hp") == 0) return "HP";
-  if (std::strcmp(kind, "eh") == 0) return "EH";
-  if (std::strcmp(kind, "pv") == 0) return "PV";
-  if (std::strcmp(kind, "tk") == 0) return "TK";
-  if (std::strcmp(kind, "pu") == 0) return "P";
-  if (std::strcmp(kind, "v2") == 0) return "V2";
-  if (std::strcmp(kind, "v3") == 0) return "V3";
-  if (std::strcmp(kind, "ra") == 0) return "RAD";
-  if (std::strcmp(kind, "fh") == 0) return "FH";
-  if (std::strcmp(kind, "mf") == 0) return "MF";
-  if (std::strcmp(kind, "fn") == 0) return "FAN";
-  if (std::strcmp(kind, "dm") == 0) return "DM";
-  if (std::strcmp(kind, "ch") == 0) return "CH";
-  if (std::strcmp(kind, "hx") == 0) return "HX";
-  if (std::strcmp(kind, "fl") == 0) return "FL";
-  if (std::strcmp(kind, "sn") == 0) return "S";
-  if (std::strcmp(kind, "ct") == 0) return "CT";
-  if (std::strcmp(kind, "mt") == 0) return "M";
-  return "*";
+// The translation key (translations/*.json, "screen") of a symbol's short mark (Tessera rule 10: no words in code).
+inline const char *symbol_text_key(const char kind[3]) {
+  static const char *const KINDS[][2] = {
+      {"bo", "sym_bo"}, {"hp", "sym_hp"}, {"eh", "sym_eh"}, {"pv", "sym_pv"}, {"tk", "sym_tk"},
+      {"pu", "sym_pu"}, {"v2", "sym_v2"}, {"v3", "sym_v3"}, {"ra", "sym_ra"}, {"fh", "sym_fh"},
+      {"mf", "sym_mf"}, {"fn", "sym_fn"}, {"dm", "sym_dm"}, {"ch", "sym_ch"}, {"hx", "sym_hx"},
+      {"fl", "sym_fl"}, {"sn", "sym_sn"}, {"ct", "sym_ct"}, {"mt", "sym_mt"},
+  };
+  for (const auto &k : KINDS) {
+    if (std::strcmp(kind, k[0]) == 0) return k[1];
+  }
+  return "sym_unknown";
 }
+
+// How a pipe's medium is drawn (Tessera rule 1: a tone of the theme, never a colour number). The tone alone does not
+// tell media apart (on e-paper every tone prints as ink), so return-type media (return, DHW circulation, extract air)
+// are also drawn dashed, as on a paper HVAC drawing.
+enum class MediumTone : uint8_t { NORMAL, ACCENT, BUSY, ALERT, GOOD };
+
+struct MediumStyle {
+  MediumTone tone = MediumTone::NORMAL;
+  bool dashed = false;
+  bool muted = false;  // NORMAL drawn in the muted role instead of the subtle one
+};
+
+inline MediumStyle medium_style(char med) {
+  switch (med) {
+    case 's': return {MediumTone::ALERT, false, false};   // supply
+    case 'r': return {MediumTone::ACCENT, true, false};   // return
+    case 'd': return {MediumTone::BUSY, false, false};    // dhw
+    case 'c': return {MediumTone::BUSY, true, false};     // dhw circulation
+    case 'w': return {MediumTone::ACCENT, false, false};  // cold water
+    case 'g': return {MediumTone::BUSY, false, false};    // gas
+    case 'f': return {MediumTone::GOOD, false, false};    // refrigerant
+    case 'a': return {MediumTone::GOOD, false, false};    // air supply
+    case 'e': return {MediumTone::NORMAL, true, true};    // air extract
+    default:  return {MediumTone::NORMAL, false, false};  // generic
+  }
+}
+
+// A fingerprint of the schema option (FNV-1a and length), so the view need not keep a copy of the 1280 B text to see
+// whether it changed.
+struct SchemaFingerprint {
+  uint32_t hash = 0;
+  uint32_t length = 0xFFFFFFFFu;  // never equal to a real text's
+  bool operator==(const SchemaFingerprint &o) const { return hash == o.hash && length == o.length; }
+  bool operator!=(const SchemaFingerprint &o) const { return !(*this == o); }
+};
+
+inline SchemaFingerprint schema_fingerprint(const char *text) {
+  SchemaFingerprint fp;
+  fp.hash = 2166136261u;
+  fp.length = 0;
+  if (!text) return fp;
+  for (const char *c = text; *c; ++c) {
+    fp.hash ^= static_cast<uint8_t>(*c);
+    fp.hash *= 16777619u;
+    fp.length++;
+  }
+  return fp;
+}
+
+// The tile's `memory` price (Tessera rule 8), from FIRMWARE_API.md's figures: an LVGL label about 100 B, a block about
+// 80 B; a line is an object with its points pointer and count, counted as 96 B. Everything is made up front at full
+// capacity, so this is the worst case and also the usual one. Pointers and LVGL points are those of the ESP32 (4 B and
+// 8 B), the pure structs below have no pointers, so their sizeof is the same on the host and the chip.
+static constexpr int LV_LABEL_BYTES = 100;
+static constexpr int LV_BLOCK_BYTES = 80;
+static constexpr int LV_LINE_BYTES = 96;
+static constexpr int CHIP_POINTER_BYTES = 4;
+static constexpr int CHIP_POINT_BYTES = 8;
+
+inline constexpr int view_lvgl_bytes() {
+  return LV_LABEL_BYTES                                                // status text
+         + LV_BLOCK_BYTES                                              // layer
+         + MAX_PIPES * 2 * LV_LINE_BYTES                               // pipe + flow mark
+         + MAX_SYMBOLS * (2 * LV_BLOCK_BYTES + LV_LABEL_BYTES)         // box, direction mark, text
+         + MAX_LABELS * LV_LABEL_BYTES                                 // value labels
+         + MAX_BELLS * (LV_BLOCK_BYTES + LV_LABEL_BYTES);              // bell box, count
+}
+
+inline constexpr int view_member_bytes() {
+  const int object_pointers = 2 + MAX_PIPES * 2 + MAX_SYMBOLS * 3 + MAX_LABELS + MAX_BELLS * 2;
+  return static_cast<int>(sizeof(SchemaDoc)) + static_cast<int>(sizeof(EntityState)) * MAX_ENTITIES +
+         MAX_PIPES * MAX_PIPE_PTS * CHIP_POINT_BYTES + object_pointers * CHIP_POINTER_BYTES +
+         static_cast<int>(sizeof(SchemaFingerprint)) + 64;  // + the view's numbers, the plugin pointer, the tile's own
+}
+
+inline constexpr int estimated_view_bytes() { return view_lvgl_bytes() + view_member_bytes(); }
 
 inline void format_label_text(const LabelRec &l, const EntityState &e, char *out, size_t out_sz) {
   if (is_unavailable_state(e)) {

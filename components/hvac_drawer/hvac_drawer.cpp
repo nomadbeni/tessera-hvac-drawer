@@ -10,19 +10,20 @@ constexpr const char *SLOT_KEYS[MAX_ENTITIES] = {
     "e1", "e2", "e3", "e4", "e5", "e6", "e7", "e8", "e9", "e10", "e11", "e12",
 };
 
-lv_color_t medium_color(char med) {
-  switch (med) {
-    case 's': return lv_color_hex(0xE53935);  // supply (red)
-    case 'r': return lv_color_hex(0x1E88E5);  // return (blue)
-    case 'd': return lv_color_hex(0xFB8C00);  // dhw (amber)
-    case 'c': return lv_color_hex(0xFDD835);  // dhw_circ (yellow)
-    case 'w': return lv_color_hex(0x00ACC1);  // cold (cyan)
-    case 'g': return lv_color_hex(0xFBC02D);  // gas (gold)
-    case 'f': return lv_color_hex(0x8E24AA);  // refrigerant (purple)
-    case 'a': return lv_color_hex(0x26A69A);  // air_supply (teal)
-    case 'e': return lv_color_hex(0x78909C);  // air_extract (blue-grey)
-    default:  return lv_color_hex(0x90A4AE);  // generic
+tessera::Tone to_tone(MediumTone tone) {
+  switch (tone) {
+    case MediumTone::ACCENT: return tessera::Tone::ACCENT;
+    case MediumTone::BUSY:   return tessera::Tone::BUSY;
+    case MediumTone::ALERT:  return tessera::Tone::ALERT;
+    case MediumTone::GOOD:   return tessera::Tone::GOOD;
+    default:                 return tessera::Tone::NORMAL;
   }
+}
+
+// A pipe's colour in this look: a theme tone (Tessera rule 1), never a colour number.
+lv_color_t medium_color(char med) {
+  MediumStyle st = medium_style(med);
+  return tessera::ui::tone_color(to_tone(st.tone), st.muted ? theme::MUTED : theme::SUBTLE);
 }
 
 tessera::Tone look_tone(Look look) {
@@ -46,7 +47,15 @@ void copy_str(char *dst, size_t dst_sz, const char *src) {
   dst[dst_sz - 1] = '\0';
 }
 
+void show(lv_obj_t *obj, bool visible) {
+  if (!obj) return;
+  if (visible) lv_obj_remove_flag(obj, LV_OBJ_FLAG_HIDDEN);
+  else lv_obj_add_flag(obj, LV_OBJ_FLAG_HIDDEN);
+}
+
 // Shared schematic canvas renderer used by both the grid tile and the full-screen card.
+// Tessera rule 7: every LVGL object is made in init() (a tile's create(), a card's open()) for the full capacity
+// (MAX_*); on_state only lays out, shows, hides and repaints them.
 class SchematicView {
  public:
   void init(lv_obj_t *parent, int width, int height, const tessera::Plugin *plugin, bool card_mode) {
@@ -56,20 +65,89 @@ class SchematicView {
     plugin_ = plugin;
     card_mode_ = card_mode;
     pad_ = card_mode ? tessera::ui::px(14) : tessera::ui::px(8);
+    pipe_w_ = card_mode_ ? tessera::ui::px(4) : tessera::ui::px(3);
+    // A part that takes taps is at least ui::mm(7) across (FIRMWARE_API, ui::takes_taps).
+    sym_sz_ = card_mode_ ? tessera::ui::mm(8) : tessera::ui::mm(7);
+    bell_sz_ = card_mode_ ? tessera::ui::mm(7) : tessera::ui::mm(5);
+    if (bell_sz_ < 18) bell_sz_ = 18;
 
-    status_ = tessera::ui::label(parent_, tessera::Font::BODY, tessera::theme::MUTED);
+    status_ = tessera::ui::label(parent_, tessera::Font::BODY, theme::MUTED);
     lv_obj_set_width(status_, width_ - 2 * pad_);
     lv_obj_align(status_, LV_ALIGN_CENTER, 0, 0);
     tessera::ui::set_text(status_, plugin_->text("empty"));
+
+    layer_ = lv_obj_create(parent_);
+    lv_obj_remove_style_all(layer_);
+    lv_obj_set_size(layer_, width_, height_);
+    lv_obj_set_pos(layer_, 0, 0);
+    lv_obj_remove_flag(layer_, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(layer_, LV_OBJ_FLAG_SCROLLABLE);
+    show(layer_, false);
+
+    // 1. Pipes: the pipe and the dashed flow mark over it.
+    for (int i = 0; i < MAX_PIPES; ++i) {
+      lv_obj_t *ln = lv_line_create(layer_);
+      lv_obj_set_style_line_width(ln, pipe_w_, 0);
+      lv_obj_set_style_line_opa(ln, LV_OPA_COVER, 0);
+      lv_obj_set_style_line_rounded(ln, true, 0);
+      lv_obj_remove_flag(ln, LV_OBJ_FLAG_CLICKABLE);
+      show(ln, false);
+      pipe_ln_[i] = ln;
+
+      lv_obj_t *fln = lv_line_create(layer_);
+      int flow_w = pipe_w_ > 2 ? pipe_w_ - 2 : 1;
+      lv_obj_set_style_line_width(fln, flow_w, 0);
+      lv_obj_set_style_line_opa(fln, LV_OPA_80, 0);
+      lv_obj_set_style_line_dash_width(fln, tessera::ui::px(6), 0);
+      lv_obj_set_style_line_dash_gap(fln, tessera::ui::px(6), 0);
+      lv_obj_set_style_line_rounded(fln, true, 0);
+      lv_obj_remove_flag(fln, LV_OBJ_FLAG_CLICKABLE);
+      show(fln, false);
+      pipe_flow_ln_[i] = fln;
+    }
+
+    // 2. Symbols: a key-sized block, its direction mark and its short text.
+    for (int i = 0; i < MAX_SYMBOLS; ++i) {
+      lv_obj_t *box = tessera::ui::block(layer_, theme::KEY);
+      tessera::ui::takes_taps(box);  // only interactive ones stay clickable (layout())
+      lv_obj_t *mark = tessera::ui::block(box, theme::INK);
+      lv_obj_set_style_bg_opa(mark, LV_OPA_70, 0);
+      lv_obj_set_style_radius(mark, 1, 0);
+      lv_obj_t *lbl = tessera::ui::label(box, tessera::Font::BODY, theme::INK);
+      lv_obj_center(lbl);
+      show(box, false);
+      sym_box_[i] = box;
+      sym_mark_[i] = mark;
+      sym_lbl_[i] = lbl;
+    }
+
+    // 3. Value labels.
+    for (int i = 0; i < MAX_LABELS; ++i) {
+      lv_obj_t *lbl = tessera::ui::label(layer_, tessera::Font::BODY, theme::INK);
+      show(lbl, false);
+      val_lbl_[i] = lbl;
+    }
+
+    // 4. Bells.
+    for (int i = 0; i < MAX_BELLS; ++i) {
+      lv_obj_t *box = tessera::ui::block(layer_, theme::KEY);
+      lv_obj_set_size(box, bell_sz_, bell_sz_);
+      lv_obj_t *lbl = tessera::ui::label(box, tessera::Font::BODY, theme::INK);
+      lv_obj_center(lbl);
+      show(box, false);
+      bell_box_[i] = box;
+      bell_lbl_[i] = lbl;
+    }
   }
 
   void update(JsonObjectConst data) {
     JsonObjectConst opts = data["options"];
     const char *raw = opts["schema"] | "";
 
-    if (std::strcmp(raw, schema_str_) != 0) {
-      copy_str(schema_str_, sizeof(schema_str_), raw);
-      rebuild();
+    SchemaFingerprint fp = schema_fingerprint(raw);
+    if (fp != schema_fp_) {
+      schema_fp_ = fp;
+      layout(raw);
     }
 
     JsonObjectConst entities = data["entities"];
@@ -106,102 +184,69 @@ class SchematicView {
   }
 
  private:
-  void clear_drawn() {
-    if (layer_) {
-      lv_obj_delete(layer_);
-      layer_ = nullptr;
-    }
-    for (int i = 0; i < MAX_PIPES; ++i) pipe_ln_[i] = pipe_flow_ln_[i] = nullptr;
-    for (int i = 0; i < MAX_SYMBOLS; ++i) sym_box_[i] = sym_lbl_[i] = nullptr;
-    for (int i = 0; i < MAX_LABELS; ++i) val_lbl_[i] = nullptr;
-    for (int i = 0; i < MAX_BELLS; ++i) bell_box_[i] = bell_lbl_[i] = nullptr;
-  }
-
-  void rebuild() {
-    clear_drawn();
-    if (!schema_str_[0]) {
+  // Places the objects made in init() for a new schema; creates and deletes nothing.
+  void layout(const char *raw) {
+    doc_ = SchemaDoc{};
+    if (!raw[0] || !parse_hvac_schema(raw, doc_)) {
       doc_ = SchemaDoc{};
-      lv_obj_remove_flag(status_, LV_OBJ_FLAG_HIDDEN);
-      tessera::ui::set_text(status_, plugin_->text("empty"));
+      show(layer_, false);
+      show(status_, true);
+      tessera::ui::set_text(status_, plugin_->text(raw[0] ? "bad_schema" : "empty"));
       return;
     }
-    if (!parse_hvac_schema(schema_str_, doc_)) {
-      lv_obj_remove_flag(status_, LV_OBJ_FLAG_HIDDEN);
-      tessera::ui::set_text(status_, plugin_->text("bad_schema"));
-      return;
-    }
-
-    lv_obj_add_flag(status_, LV_OBJ_FLAG_HIDDEN);
-    layer_ = lv_obj_create(parent_);
-    lv_obj_remove_style_all(layer_);
-    lv_obj_set_size(layer_, width_, height_);
-    lv_obj_set_pos(layer_, 0, 0);
-    lv_obj_remove_flag(layer_, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_remove_flag(layer_, LV_OBJ_FLAG_SCROLLABLE);
+    show(status_, false);
+    show(layer_, true);
 
     int inner_w = width_ - 2 * pad_;
     int inner_h = height_ - 2 * pad_;
-    pipe_w_ = card_mode_ ? tessera::ui::px(4) : tessera::ui::px(3);
 
     // 1. Pipes
-    for (int i = 0; i < doc_.pipe_count; ++i) {
+    for (int i = 0; i < MAX_PIPES; ++i) {
+      if (i >= doc_.pipe_count) {
+        show(pipe_ln_[i], false);
+        show(pipe_flow_ln_[i], false);
+        continue;
+      }
       const PipeRec &p = doc_.pipes[i];
       for (int k = 0; k < p.pt_count; ++k) {
         line_pts_[i][k].x = static_cast<lv_value_precise_t>(pad_ + (p.pts[k].x * inner_w) / 100);
         line_pts_[i][k].y = static_cast<lv_value_precise_t>(pad_ + (p.pts[k].y * inner_h) / 100);
       }
-      lv_obj_t *ln = lv_line_create(layer_);
-      lv_line_set_points(ln, line_pts_[i], p.pt_count);
-      lv_obj_set_style_line_width(ln, pipe_w_, 0);
-      lv_obj_set_style_line_color(ln, medium_color(p.med), 0);
-      lv_obj_set_style_line_opa(ln, LV_OPA_COVER, 0);
-      lv_obj_set_style_line_rounded(ln, true, 0);
-      lv_obj_remove_flag(ln, LV_OBJ_FLAG_CLICKABLE);
-      pipe_ln_[i] = ln;
-
-      if (p.flow_idx >= 0) {
-        lv_obj_t *fln = lv_line_create(layer_);
-        lv_line_set_points(fln, line_pts_[i], p.pt_count);
-        int flow_w = pipe_w_ > 2 ? pipe_w_ - 2 : 1;
-        lv_obj_set_style_line_width(fln, flow_w, 0);
-        lv_obj_set_style_line_color(fln, lv_color_hex(0xFFFFFF), 0);
-        lv_obj_set_style_line_opa(fln, LV_OPA_80, 0);
-        lv_obj_set_style_line_dash_width(fln, tessera::ui::px(6), 0);
-        lv_obj_set_style_line_dash_gap(fln, tessera::ui::px(6), 0);
-        lv_obj_set_style_line_rounded(fln, true, 0);
-        lv_obj_remove_flag(fln, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_add_flag(fln, LV_OBJ_FLAG_HIDDEN);
-        pipe_flow_ln_[i] = fln;
-      }
+      lv_line_set_points(pipe_ln_[i], line_pts_[i], p.pt_count);
+      lv_line_set_points(pipe_flow_ln_[i], line_pts_[i], p.pt_count);
+      // Return-type media are dashed, so the medium is not told by colour alone.
+      bool dashed = medium_style(p.med).dashed;
+      lv_obj_set_style_line_dash_width(pipe_ln_[i], dashed ? tessera::ui::px(8) : 0, 0);
+      lv_obj_set_style_line_dash_gap(pipe_ln_[i], dashed ? tessera::ui::px(4) : 0, 0);
+      show(pipe_ln_[i], true);
+      show(pipe_flow_ln_[i], false);  // paint_states() shows it while flowing
     }
 
     // 2. Symbols
-    int sym_sz = card_mode_ ? tessera::ui::mm(8) : tessera::ui::mm(6);
-    if (sym_sz < 20) sym_sz = 20;
     int mark_t = tessera::ui::px(3);
     if (mark_t < 2) mark_t = 2;
-    int mark_l = sym_sz / 2;
+    int mark_l = sym_sz_ / 2;
     if (mark_l < 6) mark_l = 6;
-    for (int i = 0; i < doc_.symbol_count; ++i) {
+    for (int i = 0; i < MAX_SYMBOLS; ++i) {
+      lv_obj_t *box = sym_box_[i];
+      if (i >= doc_.symbol_count) {
+        show(box, false);
+        continue;
+      }
       const SymbolRec &s = doc_.symbols[i];
       int sx = pad_ + (s.x * inner_w) / 100;
       int sy = pad_ + (s.y * inner_h) / 100;
-      int box_w = sym_sz;
-      int box_h = sym_sz;
-      symbol_box_dimensions(s.rot, sym_sz, box_w, box_h);
-      lv_obj_t *box = tessera::ui::block(layer_, tessera::theme::KEY);
+      int box_w = sym_sz_;
+      int box_h = sym_sz_;
+      symbol_box_dimensions(s.rot, sym_sz_, box_w, box_h);
       lv_obj_set_size(box, box_w, box_h);
       lv_obj_set_pos(box, sx - box_w / 2, sy - box_h / 2);
-      if (s.act == 't' && s.entity_idx >= 0) tessera::ui::takes_taps(box);
+      // Only an interactive symbol lights as a key; a tap elsewhere falls through to the tile (opens the card).
+      if (s.act == 't' && s.entity_idx >= 0) lv_obj_add_flag(box, LV_OBJ_FLAG_CLICKABLE);
+      else lv_obj_remove_flag(box, LV_OBJ_FLAG_CLICKABLE);
 
       // Directional orientation marker reflecting s.rot (0=0°, 1=90°, 2=180°, 3=270°).
-      lv_obj_t *mark = lv_obj_create(box);
-      lv_obj_remove_style_all(mark);
-      lv_obj_remove_flag(mark, LV_OBJ_FLAG_CLICKABLE);
-      lv_obj_remove_flag(mark, LV_OBJ_FLAG_SCROLLABLE);
-      lv_obj_set_style_bg_color(mark, lv_color_hex(0xFFFFFF), 0);
-      lv_obj_set_style_bg_opa(mark, LV_OPA_70, 0);
-      lv_obj_set_style_radius(mark, 1, 0);
+      lv_obj_t *mark = sym_mark_[i];
       switch (s.rot % 4) {
         case 1:  // 90° (bottom)
           lv_obj_set_size(mark, mark_l, mark_t);
@@ -220,85 +265,81 @@ class SchematicView {
           lv_obj_align(mark, LV_ALIGN_RIGHT_MID, 0, 0);
           break;
       }
-
-      lv_obj_t *lbl = tessera::ui::label(box, tessera::Font::BODY, tessera::theme::INK);
-      lv_obj_center(lbl);
-      tessera::ui::set_text(lbl, symbol_glyph(s.kind));
-      sym_box_[i] = box;
-      sym_lbl_[i] = lbl;
+      tessera::ui::set_text(sym_lbl_[i], plugin_->text(symbol_text_key(s.kind)));
+      show(box, true);
     }
 
     // 3. Labels
-    for (int i = 0; i < doc_.label_count; ++i) {
+    for (int i = 0; i < MAX_LABELS; ++i) {
+      if (i >= doc_.label_count) {
+        show(val_lbl_[i], false);
+        continue;
+      }
       const LabelRec &l = doc_.labels[i];
       int lx = pad_ + (l.x * inner_w) / 100;
       int ly = pad_ + (l.y * inner_h) / 100;
-      lv_obj_t *lbl = tessera::ui::label(layer_, tessera::Font::BODY, tessera::theme::INK);
-      lv_obj_set_pos(lbl, lx - tessera::ui::px(18), ly - tessera::ui::line_height(tessera::Font::BODY) / 2);
-      tessera::ui::set_text(lbl, "-");
-      val_lbl_[i] = lbl;
+      lv_obj_set_pos(val_lbl_[i], lx - tessera::ui::px(18), ly - tessera::ui::line_height(tessera::Font::BODY) / 2);
+      tessera::ui::set_text(val_lbl_[i], "-");
+      show(val_lbl_[i], true);
     }
 
     // 4. Bells
-    int bell_sz = card_mode_ ? tessera::ui::mm(7) : tessera::ui::mm(5);
-    if (bell_sz < 18) bell_sz = 18;
-    for (int i = 0; i < doc_.bell_count; ++i) {
+    for (int i = 0; i < MAX_BELLS; ++i) {
+      if (i >= doc_.bell_count) {
+        show(bell_box_[i], false);
+        continue;
+      }
       const BellRec &b = doc_.bells[i];
       int bx = pad_ + (b.x * inner_w) / 100;
       int by = pad_ + (b.y * inner_h) / 100;
-      lv_obj_t *box = tessera::ui::block(layer_, tessera::theme::KEY);
-      lv_obj_set_size(box, bell_sz, bell_sz);
-      lv_obj_set_pos(box, bx - bell_sz / 2, by - bell_sz / 2);
-      lv_obj_t *lbl = tessera::ui::label(box, tessera::Font::BODY, tessera::theme::INK);
-      lv_obj_center(lbl);
-      tessera::ui::set_text(lbl, "0");
-      bell_box_[i] = box;
-      bell_lbl_[i] = lbl;
+      lv_obj_set_pos(bell_box_[i], bx - bell_sz_ / 2, by - bell_sz_ / 2);
+      tessera::ui::set_text(bell_lbl_[i], "0");
+      show(bell_box_[i], true);
     }
   }
 
   void paint_states() {
-    if (!doc_.valid || !layer_) return;
+    if (!doc_.valid) return;
+    lv_color_t ground = tessera::ui::card_color();
     for (int i = 0; i < doc_.pipe_count; ++i) {
-      if (!pipe_ln_[i]) continue;
       const PipeRec &p = doc_.pipes[i];
       PipeFlow pf = evaluate_pipe_flow(p, states_);
+      lv_obj_set_style_line_color(pipe_flow_ln_[i], ground, 0);
       if (pf == PipeFlow::FLOWING) {
         lv_obj_set_style_line_color(pipe_ln_[i], medium_color(p.med), 0);
         lv_obj_set_style_line_opa(pipe_ln_[i], LV_OPA_COVER, 0);
         lv_obj_set_style_line_width(pipe_ln_[i], pipe_w_ + 1, 0);
-        if (pipe_flow_ln_[i]) lv_obj_remove_flag(pipe_flow_ln_[i], LV_OBJ_FLAG_HIDDEN);
+        show(pipe_flow_ln_[i], true);
       } else if (pf == PipeFlow::IDLE) {
         lv_obj_set_style_line_color(pipe_ln_[i], medium_color(p.med), 0);
         lv_obj_set_style_line_opa(pipe_ln_[i], LV_OPA_50, 0);
         lv_obj_set_style_line_width(pipe_ln_[i], pipe_w_, 0);
-        if (pipe_flow_ln_[i]) lv_obj_add_flag(pipe_flow_ln_[i], LV_OBJ_FLAG_HIDDEN);
+        show(pipe_flow_ln_[i], false);
       } else if (pf == PipeFlow::UNAVAILABLE) {
-        lv_obj_set_style_line_color(pipe_ln_[i], lv_color_hex(0x78909C), 0);
+        lv_obj_set_style_line_color(pipe_ln_[i], tessera::ui::color(theme::OFF), 0);
         lv_obj_set_style_line_opa(pipe_ln_[i], LV_OPA_30, 0);
         lv_obj_set_style_line_width(pipe_ln_[i], pipe_w_, 0);
-        if (pipe_flow_ln_[i]) lv_obj_add_flag(pipe_flow_ln_[i], LV_OBJ_FLAG_HIDDEN);
+        show(pipe_flow_ln_[i], false);
       } else {
         lv_obj_set_style_line_color(pipe_ln_[i], medium_color(p.med), 0);
         lv_obj_set_style_line_opa(pipe_ln_[i], LV_OPA_COVER, 0);
         lv_obj_set_style_line_width(pipe_ln_[i], pipe_w_, 0);
-        if (pipe_flow_ln_[i]) lv_obj_add_flag(pipe_flow_ln_[i], LV_OBJ_FLAG_HIDDEN);
+        show(pipe_flow_ln_[i], false);
       }
     }
     for (int i = 0; i < doc_.symbol_count; ++i) {
-      if (!sym_box_[i] || !sym_lbl_[i]) continue;
       Look lk = evaluate_symbol_look(doc_.symbols[i], states_);
-      tessera::ui::set_fill(sym_box_[i], look_tone(lk), tessera::theme::KEY);
+      tessera::ui::set_fill(sym_box_[i], look_tone(lk), theme::KEY);
+      tessera::ui::set_fill(sym_mark_[i], tessera::Tone::NORMAL, theme::INK);
       if (lk == Look::FAULT) {
         tessera::ui::set_text(sym_lbl_[i], "!");
       } else if (lk == Look::UNAVAILABLE) {
         tessera::ui::set_text(sym_lbl_[i], "?");
       } else {
-        tessera::ui::set_text(sym_lbl_[i], symbol_glyph(doc_.symbols[i].kind));
+        tessera::ui::set_text(sym_lbl_[i], plugin_->text(symbol_text_key(doc_.symbols[i].kind)));
       }
     }
     for (int i = 0; i < doc_.label_count; ++i) {
-      if (!val_lbl_[i]) continue;
       int8_t idx = doc_.labels[i].entity_idx;
       if (idx < 0 || idx >= MAX_ENTITIES) continue;
       char buf[32];
@@ -306,13 +347,12 @@ class SchematicView {
       tessera::ui::set_text(val_lbl_[i], buf);
     }
     for (int i = 0; i < doc_.bell_count; ++i) {
-      if (!bell_box_[i] || !bell_lbl_[i]) continue;
       int active = 0;
       for (int k = 0; k < doc_.bells[i].count; ++k) {
         int8_t idx = doc_.bells[i].entity_idxs[k];
         if (idx >= 0 && idx < MAX_ENTITIES && is_alarm_active(states_[idx])) active++;
       }
-      tessera::ui::set_fill(bell_box_[i], active > 0 ? tessera::Tone::ALERT : tessera::Tone::NORMAL, tessera::theme::KEY);
+      tessera::ui::set_fill(bell_box_[i], active > 0 ? tessera::Tone::ALERT : tessera::Tone::NORMAL, theme::KEY);
       char buf[12];
       if (active > 0) std::snprintf(buf, sizeof(buf), "!%d", active);
       else std::snprintf(buf, sizeof(buf), "0");
@@ -328,14 +368,17 @@ class SchematicView {
   int height_ = 0;
   int pad_ = 8;
   int pipe_w_ = 3;
+  int sym_sz_ = 0;
+  int bell_sz_ = 0;
   bool card_mode_ = false;
-  char schema_str_[1280] = {};
+  SchemaFingerprint schema_fp_;
   SchemaDoc doc_;
   EntityState states_[MAX_ENTITIES];
   lv_point_precise_t line_pts_[MAX_PIPES][MAX_PIPE_PTS] = {};
   lv_obj_t *pipe_ln_[MAX_PIPES] = {};
   lv_obj_t *pipe_flow_ln_[MAX_PIPES] = {};
   lv_obj_t *sym_box_[MAX_SYMBOLS] = {};
+  lv_obj_t *sym_mark_[MAX_SYMBOLS] = {};
   lv_obj_t *sym_lbl_[MAX_SYMBOLS] = {};
   lv_obj_t *val_lbl_[MAX_LABELS] = {};
   lv_obj_t *bell_box_[MAX_BELLS] = {};

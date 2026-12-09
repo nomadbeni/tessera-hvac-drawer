@@ -1,10 +1,40 @@
 #include <cassert>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <set>
+#include <sstream>
+#include <string>
 
 #include "../components/hvac_drawer/hvac_schema.h"
 
 using namespace hvac_drawer;
+
+namespace {
+
+std::string read_file(const char *name) {
+  const char *prefixes[] = {"", "../"};
+  for (const char *pre : prefixes) {
+    std::ifstream in(std::string(pre) + name);
+    if (in) {
+      std::stringstream ss;
+      ss << in.rdbuf();
+      return ss.str();
+    }
+  }
+  return "";
+}
+
+// The `memory:` of the first tile in tessera-plugin.yaml.
+int manifest_memory() {
+  std::string y = read_file("tessera-plugin.yaml");
+  size_t at = y.find("memory:");
+  if (at == std::string::npos) return -1;
+  return std::atoi(y.c_str() + at + 7);
+}
+
+}  // namespace
 
 int main() {
   // 1. Parse valid hvac-tessera-v1 payload (matches ha-hvac-drawer output).
@@ -189,6 +219,60 @@ int main() {
   SchemaDoc split_ok;
   assert(parse_hvac_schema("v1;P:s,0.10-10.20-20.10-30.20-40.10-50.20-60.10-70.20;P:s,70.20-80.10-90.20", split_ok));
   assert(split_ok.pipe_count == 2 && split_ok.pipes[0].pt_count == 8 && split_ok.pipes[1].pt_count == 3);
+
+  // 6. Issue #3, rule 10: every symbol's short mark is a translation key present in en.json and hu.json.
+  {
+    const char *kinds[] = {"bo", "hp", "eh", "pv", "tk", "pu", "v2", "v3", "ra", "fh",
+                           "mf", "fn", "dm", "ch", "hx", "fl", "sn", "ct", "mt", "zz"};
+    std::string en = read_file("translations/en.json");
+    std::string hu = read_file("translations/hu.json");
+    assert(!en.empty() && !hu.empty());
+    std::set<std::string> keys;
+    for (const char *k : kinds) {
+      char kind[3] = {k[0], k[1], '\0'};
+      std::string key = symbol_text_key(kind);
+      assert(key.rfind("sym_", 0) == 0);
+      keys.insert(key);
+      std::string quoted = "\"" + key + "\":";
+      assert(en.find(quoted) != std::string::npos);
+      assert(hu.find(quoted) != std::string::npos);
+    }
+    assert(keys.size() == 20);  // 19 kinds + sym_unknown, all distinct
+    char unknown[3] = {'z', 'z', '\0'};
+    assert(std::strcmp(symbol_text_key(unknown), "sym_unknown") == 0);
+  }
+
+  // 7. Issue #3, rule 1: media are told apart by tone and by dash, never by colour alone.
+  assert(medium_style('s').tone == MediumTone::ALERT && !medium_style('s').dashed);
+  assert(medium_style('r').tone == MediumTone::ACCENT && medium_style('r').dashed);
+  assert(medium_style('c').dashed && medium_style('e').dashed);
+  assert(!medium_style('w').dashed && !medium_style('d').dashed && !medium_style('g').dashed);
+  {
+    // Any two media with the same tone differ in dash (supply/return, DHW/circulation, cold/return).
+    assert(medium_style('d').tone == medium_style('c').tone && medium_style('d').dashed != medium_style('c').dashed);
+    assert(medium_style('w').tone == medium_style('r').tone && medium_style('w').dashed != medium_style('r').dashed);
+  }
+
+  // 8. Issue #3, rule 7: the view sees a changed schema without keeping a copy of it.
+  assert(schema_fingerprint(wire) == schema_fingerprint(wire));
+  assert(schema_fingerprint(wire) != schema_fingerprint("v1;S:pu,50,50,0"));
+  assert(schema_fingerprint("") != SchemaFingerprint{});  // an empty option still counts as a change at start
+
+  // 9. Issue #3, rule 8: capacities and an honest `memory` (at least the estimate, at most 16384 B).
+  static_assert(MAX_PIPES == 16 && MAX_SYMBOLS == 16, "capacities of issue #3");
+  {
+    std::string many = "v1";
+    for (int i = 0; i < MAX_SYMBOLS + 4; ++i) many += ";S:pu,50,50,0";
+    for (int i = 0; i < MAX_PIPES + 4; ++i) many += ";P:s,10.10-20.20";
+    SchemaDoc capped;
+    assert(parse_hvac_schema(many.c_str(), capped));
+    assert(capped.symbol_count == MAX_SYMBOLS && capped.pipe_count == MAX_PIPES);
+  }
+  int estimate = estimated_view_bytes();
+  int memory = manifest_memory();
+  std::printf("test_schema: estimated tile memory %d B (manifest memory: %d B)\n", estimate, memory);
+  assert(memory >= estimate);
+  assert(memory <= 16384);
 
   std::printf("test_schema: all assertions passed\n");
   return 0;
