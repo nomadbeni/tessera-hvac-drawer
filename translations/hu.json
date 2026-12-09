@@ -1,5 +1,7 @@
 {
-  "_meta": { "name": "Magyar" },
+  "_meta": {
+    "name": "Magyar"
+  },
   "screen": {
     "empty": "Illessz be HVAC sémát",
     "bad_schema": "Hibás HVAC séma",
@@ -7,26 +9,11 @@
     "alarm_one": "1 riasztás",
     "alarm_many": "{n} riasztás",
     "ok": "Minden rendben",
-    "sym_bo": "BO",
-    "sym_hp": "HP",
-    "sym_eh": "EH",
-    "sym_pv": "PV",
-    "sym_tk": "TK",
-    "sym_pu": "P",
-    "sym_v2": "V2",
-    "sym_v3": "V3",
-    "sym_ra": "RAD",
-    "sym_fh": "FH",
-    "sym_mf": "MF",
-    "sym_fn": "FAN",
-    "sym_dm": "DM",
-    "sym_ch": "CH",
-    "sym_hx": "HX",
-    "sym_fl": "FL",
-    "sym_sn": "S",
-    "sym_ct": "CT",
-    "sym_mt": "M",
-    "sym_unknown": "*"
+    "switch": "Kapcsolás",
+    "cancel": "Mégse",
+    "confirm_q": "Kapcsolod: {name}?",
+    "on": "Be",
+    "off": "Ki"
   },
   "app": {
     "name": "HVAC Drawer",
@@ -47,6 +34,10 @@
     "opt_e9": "Entitás e9",
     "opt_e10": "Entitás e10",
     "opt_e11": "Entitás e11",
-    "opt_e12": "Entitás e12"
+    "opt_e12": "Entitás e12",
+    "opt_animate": "Áramlásanimáció",
+    "opt_animate_hint": "Az áramló csövek szaggatása másodpercenként lép. Alapból ki: a csempe rendesen állókép.",
+    "opt_confirm": "Megerősítés kapcsolás előtt",
+    "opt_confirm_hint": "A kapcsolható szimbólumra vagy kártyasorra koppintás előbb felugró ablakban rákérdez."
   }
 }

@@ -4,9 +4,12 @@ Natív LVGL **Tessera** plugin ESP32 érintőkijelzőkre, amely a [HVAC Drawer](
 
 ## Funkciók
 
-- **Natív LVGL rajzolás:** csővezetékek közegszínekkel, 19 gépészeti szimbólumkategória, élő értékfeliratok és riasztás-jelvények minden Tessera által támogatott ESP32 kijelzőn (2,8″–10,1″).
+- **Natív LVGL rajzolás:** csővezetékek közegszínekkel, 19 gépészeti szimbólumkategória saját rajzzal (vonal, ív, keret, a forgatás szerint), szelep- és zsaluállás-sáv (`current_position`), élő értékfeliratok és rajzolt riasztóharang minden Tessera által támogatott ESP32 kijelzőn (2,8″–10,1″).
+- **Áramlásanimáció (opció, alapból ki):** az áramló cső szaggatása másodpercenként lép.
+- **Riasztáslista:** a harangra koppintva felugró ablak sorolja fel az aktív riasztásokat.
+- **Megerősítés (opció, alapból ki):** kapcsolás előtt felugró ablak kérdez rá.
 - **Érintéses vezérlés:** az interaktív (`toggle`) szimbólumokra koppintva közvetlenül kapcsolja a kötött Home Assistant entitást (`homeassistant.toggle`).
-- **Teljes képernyős kártyanézet:** a csempe üres részére koppintva teljes képernyős nézet nyílik nagyobb érintési felületekkel.
+- **Teljes képernyős kártyanézet:** a csempe üres részére koppintva teljes képernyős nézet nyílik nagyobb érintési felületekkel, a rajz mellett entitáslistával és nagy kapcsolókkal.
 - **Akár 12 Home Assistant entitás (`e1`–`e12`)** egyetlen csempén belül, a Tessera Plugin API `0.31` 1280 B (`OPTIONS_BYTES`) korlátjához tervezve.
 - **Darabolt séma:** a `schema` opció szöveglista (`multiple: 16`, elemenként legfeljebb 64 karakter, mert a Tessera egy szöveges opciója ennyit enged); a plugin az elemeket sorrendben összefűzi (legfeljebb 1024 karakter).
 - **Torzításmentes rajz:** a séma fejléce (`v2;r=…`) hordozza a rajzlap képarányát; a plugin egységes léptékkel, középre igazítva rajzol, és az érintésvizsgálat ugyanezt a leképezést használja.

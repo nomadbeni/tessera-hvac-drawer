@@ -171,6 +171,7 @@ struct EntityState {
   char device_class[20] = {};
   char hvac_action[16] = {};
   bool present = false;
+  int8_t position = -1;  // a valve's or damper's current_position attribute, 0..100; -1 when it has none (issue #6)
 };
 
 // ---- Low-level helpers -------------------------------------------------------------
@@ -708,20 +709,6 @@ inline void symbol_box_dimensions(uint8_t rot, int base_sz, int &out_w, int &out
   }
 }
 
-// The translation key (translations/*.json, "screen") of a symbol's short mark (Tessera rule 10: no words in code).
-inline const char *symbol_text_key(const char kind[3]) {
-  static const char *const KINDS[][2] = {
-      {"bo", "sym_bo"}, {"hp", "sym_hp"}, {"eh", "sym_eh"}, {"pv", "sym_pv"}, {"tk", "sym_tk"},
-      {"pu", "sym_pu"}, {"v2", "sym_v2"}, {"v3", "sym_v3"}, {"ra", "sym_ra"}, {"fh", "sym_fh"},
-      {"mf", "sym_mf"}, {"fn", "sym_fn"}, {"dm", "sym_dm"}, {"ch", "sym_ch"}, {"hx", "sym_hx"},
-      {"fl", "sym_fl"}, {"sn", "sym_sn"}, {"ct", "sym_ct"}, {"mt", "sym_mt"},
-  };
-  for (const auto &k : KINDS) {
-    if (std::strcmp(kind, k[0]) == 0) return k[1];
-  }
-  return "sym_unknown";
-}
-
 // How a pipe's medium is drawn (Tessera rule 1: a tone of the theme, never a colour number). The tone alone does not
 // tell media apart (on e-paper every tone prints as ink), so return-type media (return, DHW circulation, extract air)
 // are also drawn dashed, as on a paper HVAC drawing.
@@ -748,6 +735,325 @@ inline MediumStyle medium_style(char med) {
   }
 }
 
+// ---- Symbol drawings (issue #6) ---------------------------------------------------------
+// Every category is drawn from a few primitives (lines, outlined rectangles, circles and half arcs) in a grid of
+// -GLYPH_HALF..GLYPH_HALF units around the symbol's centre, pointing right (rot 0), in theme roles only. The tables are
+// constant data in flash; the view draws them in a draw callback of the symbol's own block, so a drawing costs no
+// LVGL object of its own (rule 8).
+enum class GlyphOp : uint8_t { LINE, RECT, CIRCLE, ARC };
+
+// LINE: (a,b)-(c,d). RECT: corners (a,b) and (c,d), outlined. CIRCLE: centre (a,b), radius c. ARC: centre (a,b), radius
+// c, a half circle starting at d * 45 degrees (LVGL's angles: 0 right, 90 down), clockwise.
+struct GlyphPrim {
+  GlyphOp op;
+  int8_t a, b, c, d;
+};
+
+struct Glyph {
+  const GlyphPrim *prims = nullptr;
+  uint8_t count = 0;
+};
+
+static constexpr int GLYPH_HALF = 8;
+static constexpr int MAX_GLYPH_PRIMS = 8;
+
+#define HVAC_GLYPH(name, ...) static constexpr GlyphPrim name[] = {__VA_ARGS__}
+#define HVAC_L(a, b, c, d) GlyphPrim{GlyphOp::LINE, a, b, c, d}
+#define HVAC_R(a, b, c, d) GlyphPrim{GlyphOp::RECT, a, b, c, d}
+#define HVAC_C(a, b, r) GlyphPrim{GlyphOp::CIRCLE, a, b, r, 0}
+#define HVAC_A(a, b, r, s) GlyphPrim{GlyphOp::ARC, a, b, r, s}
+namespace glyphs {
+HVAC_GLYPH(BO, HVAC_R(-6, -7, 6, 7), HVAC_L(-3, 4, 0, -3), HVAC_L(0, -3, 3, 4), HVAC_L(-3, 4, 3, 4));       // boiler, flame
+HVAC_GLYPH(HP, HVAC_R(-7, -6, 7, 6), HVAC_C(0, 0, 4), HVAC_L(-3, -3, 3, 3), HVAC_L(-3, 3, 3, -3));         // heat pump, fan
+HVAC_GLYPH(EH, HVAC_R(-7, -5, 7, 5), HVAC_L(-5, 0, -3, -3), HVAC_L(-3, -3, -1, 3), HVAC_L(-1, 3, 1, -3),    // heater coil
+           HVAC_L(1, -3, 3, 3), HVAC_L(3, 3, 5, 0));
+HVAC_GLYPH(PV, HVAC_R(-7, -5, 7, 5), HVAC_L(-7, 0, 7, 0), HVAC_L(-2, -5, -2, 5), HVAC_L(3, -5, 3, 5));     // panel, cells
+HVAC_GLYPH(TK, HVAC_R(-5, -8, 5, 8), HVAC_L(-5, -4, 5, -4), HVAC_L(-5, 4, 5, 4));                          // tank
+HVAC_GLYPH(PU, HVAC_C(0, 0, 7), HVAC_L(-4, -6, 7, 0), HVAC_L(-4, 6, 7, 0));                                // pump
+HVAC_GLYPH(V2, HVAC_L(-7, -5, 7, 5), HVAC_L(-7, 5, 7, -5), HVAC_L(-7, -5, -7, 5), HVAC_L(7, -5, 7, 5),     // 2-way
+           HVAC_L(0, 0, 0, -7), HVAC_L(-3, -7, 3, -7));
+HVAC_GLYPH(V3, HVAC_L(-7, -4, 7, 4), HVAC_L(-7, 4, 7, -4), HVAC_L(-7, -4, -7, 4), HVAC_L(7, -4, 7, 4),     // 3-way
+           HVAC_L(0, 0, -4, 7), HVAC_L(0, 0, 4, 7), HVAC_L(-4, 7, 4, 7));
+HVAC_GLYPH(RA, HVAC_R(-7, -6, 7, 6), HVAC_L(-4, -6, -4, 6), HVAC_L(0, -6, 0, 6), HVAC_L(4, -6, 4, 6));     // radiator
+HVAC_GLYPH(FH, HVAC_L(-7, -6, 7, -6), HVAC_L(7, -6, 7, -2), HVAC_L(7, -2, -7, -2), HVAC_L(-7, -2, -7, 2),  // loops
+           HVAC_L(-7, 2, 7, 2), HVAC_L(7, 2, 7, 6), HVAC_L(7, 6, -7, 6));
+HVAC_GLYPH(MF, HVAC_R(-7, -4, 7, 0), HVAC_L(-4, 0, -4, 6), HVAC_L(0, 0, 0, 6), HVAC_L(4, 0, 4, 6));        // manifold
+HVAC_GLYPH(FN, HVAC_C(0, 0, 7), HVAC_C(0, 0, 2), HVAC_L(-5, -5, -1, -1), HVAC_L(5, 5, 1, 1),                // fan
+           HVAC_L(-5, 5, -1, 1), HVAC_L(5, -5, 1, -1));
+HVAC_GLYPH(DM, HVAC_R(-7, -7, 7, 7), HVAC_L(-5, 5, 5, -5), HVAC_C(0, 0, 1));                               // damper
+HVAC_GLYPH(CH, HVAC_R(-7, -6, 7, 6), HVAC_L(0, -4, 0, 4), HVAC_L(-4, -2, 4, 2), HVAC_L(-4, 2, 4, -2));     // chiller
+HVAC_GLYPH(HX, HVAC_R(-6, -7, 6, 7), HVAC_L(-6, -7, 6, 7));                                                // exchanger
+HVAC_GLYPH(FL, HVAC_L(-7, 0, 0, -7), HVAC_L(0, -7, 7, 0), HVAC_L(7, 0, 0, 7), HVAC_L(0, 7, -7, 0),         // filter
+           HVAC_L(0, -7, 0, 7));
+HVAC_GLYPH(SN, HVAC_C(0, -2, 5), HVAC_L(0, 3, 0, 8), HVAC_L(-2, -2, 2, -2));                               // sensor
+HVAC_GLYPH(CT, HVAC_R(-7, -6, 7, 6), HVAC_L(-4, -2, 4, -2), HVAC_L(-4, 2, 1, 2), HVAC_C(4, 2, 1));         // controller
+HVAC_GLYPH(MT, HVAC_C(0, 0, 7), HVAC_L(0, 0, 4, -4), HVAC_L(-4, 4, 4, 4));                                 // meter
+HVAC_GLYPH(CU, HVAC_R(-6, -6, 6, 6), HVAC_L(-6, -6, 6, 6), HVAC_L(-6, 6, 6, -6));                          // other
+HVAC_GLYPH(BELL, HVAC_A(0, -1, 4, 4), HVAC_L(-4, -1, -4, 4), HVAC_L(4, -1, 4, 4), HVAC_L(-6, 4, 6, 4),     // bell
+           HVAC_L(-1, 6, 1, 6), HVAC_L(0, -5, 0, -6));
+}  // namespace glyphs
+#undef HVAC_GLYPH
+#undef HVAC_L
+#undef HVAC_R
+#undef HVAC_C
+#undef HVAC_A
+
+template <size_t N>
+inline constexpr Glyph make_glyph(const GlyphPrim (&p)[N]) {
+  static_assert(N > 0 && N <= MAX_GLYPH_PRIMS, "a glyph has 1..MAX_GLYPH_PRIMS primitives");
+  return Glyph{p, static_cast<uint8_t>(N)};
+}
+
+// The drawing of a symbol category (docs/TESSERA.md 4, "Szimbólum-kategóriák"); `cu` and unknown kinds get a crossed box.
+inline Glyph symbol_glyph(const char kind[3]) {
+  struct Entry {
+    const char *kind;
+    Glyph glyph;
+  };
+  static const Entry TABLE[] = {
+      {"bo", make_glyph(glyphs::BO)}, {"hp", make_glyph(glyphs::HP)}, {"eh", make_glyph(glyphs::EH)},
+      {"pv", make_glyph(glyphs::PV)}, {"tk", make_glyph(glyphs::TK)}, {"pu", make_glyph(glyphs::PU)},
+      {"v2", make_glyph(glyphs::V2)}, {"v3", make_glyph(glyphs::V3)}, {"ra", make_glyph(glyphs::RA)},
+      {"fh", make_glyph(glyphs::FH)}, {"mf", make_glyph(glyphs::MF)}, {"fn", make_glyph(glyphs::FN)},
+      {"dm", make_glyph(glyphs::DM)}, {"ch", make_glyph(glyphs::CH)}, {"hx", make_glyph(glyphs::HX)},
+      {"fl", make_glyph(glyphs::FL)}, {"sn", make_glyph(glyphs::SN)}, {"ct", make_glyph(glyphs::CT)},
+      {"mt", make_glyph(glyphs::MT)},
+  };
+  for (const auto &e : TABLE) {
+    if (std::strcmp(kind, e.kind) == 0) return e.glyph;
+  }
+  return make_glyph(glyphs::CU);
+}
+
+inline Glyph bell_glyph() { return make_glyph(glyphs::BELL); }
+
+// A glyph point turned by the symbol's rot (0 right, 1 down, 2 left, 3 up: clockwise on a screen whose y grows down).
+inline void rotate_glyph_point(uint8_t rot, int x, int y, int &out_x, int &out_y) {
+  switch (rot % 4) {
+    case 1: out_x = -y; out_y = x; break;
+    case 2: out_x = -x; out_y = -y; break;
+    case 3: out_x = y; out_y = -x; break;
+    default: out_x = x; out_y = y; break;
+  }
+}
+
+// A glyph unit in pixels: the glyph's -GLYPH_HALF..GLYPH_HALF fills the box's shorter side less a margin.
+inline int glyph_scale_px(int v, int side_px) {
+  long long half = side_px / 2 - (side_px >= 16 ? 2 : 1);
+  if (half < 1) half = 1;
+  long long t = static_cast<long long>(v) * half;
+  return static_cast<int>(t >= 0 ? (t + GLYPH_HALF / 2) / GLYPH_HALF : -((-t + GLYPH_HALF / 2) / GLYPH_HALF));
+}
+
+// ---- Valve position (issue #6) --------------------------------------------------------------
+
+// The categories that show a position bar: 2-way and 3-way valves and dampers.
+inline bool symbol_has_position(const char kind[3]) {
+  return std::strcmp(kind, "v2") == 0 || std::strcmp(kind, "v3") == 0 || std::strcmp(kind, "dm") == 0;
+}
+
+// The opening of an entity, 0..100, or -1: its current_position attribute (a valve, a cover used as a damper), else a
+// state in percent (a sensor or number with the unit "%"). Unavailable entities have none.
+inline int entity_position(const EntityState &e) {
+  if (is_unavailable_state(e)) return -1;
+  if (e.position >= 0) return e.position > 100 ? 100 : e.position;
+  if (std::strcmp(e.unit, "%") != 0) return -1;
+  char *end = nullptr;
+  float v = std::strtof(e.state, &end);
+  if (end == e.state || *end != '\0' || !std::isfinite(v)) return -1;
+  if (v < 0.0f) v = 0.0f;
+  if (v > 100.0f) v = 100.0f;
+  return static_cast<int>(v + 0.5f);
+}
+
+// A current_position attribute as sent (a number; HA valves 0..100): -1 when it is missing or not a number.
+inline int8_t clamp_position(double v, bool present) {
+  if (!present || !std::isfinite(v)) return -1;
+  if (v < 0) return 0;
+  if (v > 100) return 100;
+  return static_cast<int8_t>(v + 0.5);
+}
+
+// ---- Flow animation (issue #6) --------------------------------------------------------------
+
+struct Dash {
+  int width = 0;
+  int gap = 0;
+};
+
+// A pipe's dash pattern in this second. The medium's own look (return-type media dashed, docs/TESSERA.md) stays on even
+// phases; with the animation on, a flowing pipe steps to another pattern on odd phases (once a second, on_tick), so a
+// flowing pipe blinks between two patterns while an idle one stands still. LVGL anchors a dash pattern to the screen,
+// so a pattern cannot slide along the pipe: it steps. `unit` is ui::px(1).
+inline Dash pipe_dash(bool medium_dashed, PipeFlow flow, bool animate, uint32_t phase, int unit) {
+  if (unit < 1) unit = 1;
+  bool step = animate && flow == PipeFlow::FLOWING && (phase & 1u);
+  if (medium_dashed) return step ? Dash{4 * unit, 8 * unit} : Dash{8 * unit, 4 * unit};
+  return step ? Dash{3 * unit, 3 * unit} : Dash{0, 0};
+}
+
+// ---- Alarms of a bell (issue #6) ------------------------------------------------------------
+
+inline bool bell_entity_alarms(const BellRec &b, const EntityState &e) {
+  return is_alarm_active(e) || (b.unavail && is_alarm_unavailable(e));
+}
+
+// The entity slots of a bell that alarm now, in the bell's order, without repeats; their count.
+inline int bell_alarm_slots(const BellRec &b, const EntityState states[MAX_ENTITIES], int8_t out[MAX_BELL_ENTITIES]) {
+  int n = 0;
+  for (int k = 0; k < b.count && k < MAX_BELL_ENTITIES; ++k) {
+    int8_t idx = b.entity_idxs[k];
+    if (idx < 0 || idx >= MAX_ENTITIES) continue;
+    bool seen = false;
+    for (int j = 0; j < n; ++j) seen = seen || out[j] == idx;
+    if (seen || !bell_entity_alarms(b, states[idx])) continue;
+    out[n++] = idx;
+  }
+  return n;
+}
+
+// The translation key of an alarm list's title: "ok" with none, "alarm_one", "alarm_many" (with {n}).
+inline const char *alarm_title_key(int count) {
+  if (count <= 0) return "ok";
+  return count == 1 ? "alarm_one" : "alarm_many";
+}
+
+// A translated text with every "{n}" replaced by the number.
+inline void fill_count(const char *tmpl, int n, char *out, size_t out_sz) {
+  if (!out || !out_sz) return;
+  size_t o = 0;
+  for (const char *p = tmpl ? tmpl : ""; *p && o + 1 < out_sz;) {
+    if (p[0] == '{' && p[1] == 'n' && p[2] == '}') {
+      char num[12];
+      std::snprintf(num, sizeof(num), "%d", n);
+      for (const char *q = num; *q && o + 1 < out_sz; ++q) out[o++] = *q;
+      p += 3;
+    } else {
+      out[o++] = *p++;
+    }
+  }
+  out[o] = '\0';
+}
+
+// A translated text with "{name}" replaced (the confirmation's question).
+inline void fill_name(const char *tmpl, const char *name, char *out, size_t out_sz) {
+  if (!out || !out_sz) return;
+  size_t o = 0;
+  for (const char *p = tmpl ? tmpl : ""; *p && o + 1 < out_sz;) {
+    if (std::strncmp(p, "{name}", 6) == 0) {
+      for (const char *q = name ? name : ""; *q && o + 1 < out_sz; ++q) out[o++] = *q;
+      p += 6;
+    } else {
+      out[o++] = *p++;
+    }
+  }
+  out[o] = '\0';
+}
+
+// The text drawn on a bell: nothing while all is well (no "0"), else the count.
+inline const char *bell_count_text(int active) {
+  static const char *const NUMS[] = {"", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"};
+  if (active <= 0) return "";
+  if (active > MAX_BELL_ENTITIES) active = MAX_BELL_ENTITIES;
+  return NUMS[active];
+}
+
+// The bell whose square (side bell_sz around its mapped centre), grown by slop_px, holds the tap; -1 if none.
+inline int hit_test_bell(const SchemaDoc &doc, const Viewport &vp, int tap_x, int tap_y, int bell_sz, int slop_px) {
+  if (!doc.valid || vp.dw <= 0 || vp.dh <= 0) return -1;
+  int best = -1;
+  long long best_d2 = 0;
+  for (int i = 0; i < doc.bell_count; ++i) {
+    long long dx = tap_x - map_x(vp, doc.bells[i].x);
+    long long dy = tap_y - map_y(vp, doc.bells[i].y);
+    long long lim = bell_sz / 2 + slop_px;
+    if (dx > lim || -dx > lim || dy > lim || -dy > lim) continue;
+    long long d2 = dx * dx + dy * dy;
+    if (best < 0 || d2 < best_d2) {
+      best = i;
+      best_d2 = d2;
+    }
+  }
+  return best;
+}
+
+// ---- The card's entity list (issue #6) ------------------------------------------------------
+
+struct CardRow {
+  int8_t entity_idx = -1;
+  bool toggle = false;  // a symbol with act "t" switches it: the row has a large switch
+};
+
+// The rows of the card's list: every slot with an entity, in slot order; toggles where the schema switches it.
+inline int card_rows(const SchemaDoc &doc, const EntityState states[MAX_ENTITIES], CardRow rows[MAX_ENTITIES]) {
+  int n = 0;
+  for (int i = 0; i < MAX_ENTITIES; ++i) {
+    if (!states[i].entity_id[0]) continue;
+    CardRow r;
+    r.entity_idx = static_cast<int8_t>(i);
+    for (int k = 0; doc.valid && k < doc.symbol_count; ++k) {
+      if (doc.symbols[k].act == 't' && doc.symbols[k].entity_idx == i) r.toggle = true;
+    }
+    rows[n++] = r;
+  }
+  return n;
+}
+
+// Whether a switchable entity is on now (its switch shows the knob on the right and the GOOD tone).
+inline bool entity_is_on(const EntityState &e) {
+  if (is_unavailable_state(e)) return false;
+  return std::strcmp(e.state, "on") == 0 || std::strcmp(e.state, "open") == 0 || std::strcmp(e.state, "opening") == 0 ||
+         std::strcmp(e.state, "heat") == 0 || std::strcmp(e.state, "cool") == 0 || std::strcmp(e.state, "auto") == 0;
+}
+
+// Where the card puts its drawing and its list: the list on the right on a wide card, below on a tall one.
+struct CardSplit {
+  int map_w = 0, map_h = 0;
+  int list_x = 0, list_y = 0, list_w = 0, list_h = 0;
+};
+
+inline CardSplit card_split(int width, int height, int min_list_px) {
+  CardSplit s;
+  if (width <= 0 || height <= 0) return s;
+  if (width * 5 >= height * 6) {
+    int lw = width * 2 / 5;
+    if (lw < min_list_px) lw = min_list_px;
+    if (lw > width / 2) lw = width / 2;
+    s.map_w = width - lw;
+    s.map_h = height;
+    s.list_x = s.map_w;
+    s.list_w = lw;
+    s.list_h = height;
+  } else {
+    int lh = height * 2 / 5;
+    if (lh < min_list_px) lh = min_list_px;
+    if (lh > height / 2) lh = height / 2;
+    s.map_w = width;
+    s.map_h = height - lh;
+    s.list_y = s.map_h;
+    s.list_w = width;
+    s.list_h = lh;
+  }
+  return s;
+}
+
+// The list row under a tap, -1 for none: rows of row_h from list_y, only the `shown` ones.
+inline int card_row_at(int tap_x, int tap_y, const CardSplit &s, int row_h, int shown) {
+  if (row_h <= 0 || tap_x < s.list_x || tap_x >= s.list_x + s.list_w || tap_y < s.list_y) return -1;
+  int r = (tap_y - s.list_y) / row_h;
+  return r < shown ? r : -1;
+}
+
+// How many rows of row_h fit in a height.
+inline int rows_that_fit(int height, int row_h) {
+  if (row_h <= 0 || height <= 0) return 0;
+  int n = height / row_h;
+  return n > MAX_ENTITIES ? MAX_ENTITIES : n;
+}
+
+// A rectangle test for the keys of a popup (x, y, w, h).
+inline bool in_rect(int px, int py, int x, int y, int w, int h) { return px >= x && px < x + w && py >= y && py < y + h; }
+
 // ---- The tile's memory price (Tessera rule 8, issue #3) ---------------------------------
 
 // Every LVGL object of the view is made up front for the wire capacities (MAX_*, docs/TESSERA.md 4.3, the same as the
@@ -756,31 +1062,34 @@ inline MediumStyle medium_style(char med) {
 static constexpr int LV_LABEL_BYTES = 100;
 static constexpr int LV_BLOCK_BYTES = 80;
 static constexpr int LV_LINE_BYTES = 96;
+// A draw callback on a part (lv_obj_add_event_cb: its entry and its slot in the part's event list, the part already
+// has its list from ui::takes_taps): issue #6's symbol and bell drawings.
+static constexpr int LV_EVENT_BYTES = 32;
 // The ESP32's lv_point_precise_t (two int32_t, LV_USE_FLOAT off) and pointer.
 static constexpr int CHIP_POINT_BYTES = 8;
 static constexpr int CHIP_POINTER_BYTES = 4;
 
-// The view's LVGL objects: one line per pipe (its flow is told by its width and opacity, not by a second line), a
-// block per symbol (its direction mark is a side of its border, not an object) with its text, a value label per label,
-// a block and a count per bell, the status text and the layer.
+// The view's LVGL objects: one line per pipe (its flow is told by its width, opacity and dash, not by a second line), a
+// block per symbol and per bell with a draw callback that draws its picture and its marks (issue #6: no label, no
+// object per stroke), a value label per label, the status text and the layer.
 inline constexpr int view_lvgl_bytes() {
   return LV_LABEL_BYTES                                         // status text
          + LV_BLOCK_BYTES                                       // layer
          + MAX_PIPES * LV_LINE_BYTES                            // pipe
-         + MAX_SYMBOLS * (LV_BLOCK_BYTES + LV_LABEL_BYTES)      // box, text
+         + MAX_SYMBOLS * (LV_BLOCK_BYTES + LV_EVENT_BYTES)      // symbol block, its drawing
          + MAX_LABELS * LV_LABEL_BYTES                          // value labels
-         + MAX_BELLS * (LV_BLOCK_BYTES + LV_LABEL_BYTES);       // bell box, count
+         + MAX_BELLS * (LV_BLOCK_BYTES + LV_EVENT_BYTES);       // bell block, its drawing
 }
 
 // What the view keeps besides its objects: the parsed schema, the entity states, the pipes' points, a pointer per
-// object and 64 B for its numbers. The schema's 1280 B join buffer is not kept: it lives only while parsing. The pure
+// object and 72 B for its numbers and flags. The schema's 1280 B join buffer is not kept: it lives only while parsing. The pure
 // structs have no pointers, so their sizeof is the same on the host and the chip; the view's own sizeof on the chip is
 // held to this figure by a static_assert in hvac_drawer.cpp.
-inline constexpr int view_object_count() { return 2 + MAX_PIPES + MAX_SYMBOLS * 2 + MAX_LABELS + MAX_BELLS * 2; }
+inline constexpr int view_object_count() { return 2 + MAX_PIPES + MAX_SYMBOLS + MAX_LABELS + MAX_BELLS; }
 
 inline constexpr int view_member_bytes() {
   return static_cast<int>(sizeof(SchemaDoc)) + static_cast<int>(sizeof(EntityState)) * MAX_ENTITIES +
-         MAX_PIPES * MAX_PIPE_PTS * CHIP_POINT_BYTES + view_object_count() * CHIP_POINTER_BYTES + 64;
+         MAX_PIPES * MAX_PIPE_PTS * CHIP_POINT_BYTES + view_object_count() * CHIP_POINTER_BYTES + 72;
 }
 
 inline constexpr int estimated_view_bytes() { return view_lvgl_bytes() + view_member_bytes(); }
