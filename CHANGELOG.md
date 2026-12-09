@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.2.0] – Unreleased
+## [0.2.0] – 2026-12-09
 
 ### Changed
 - **Formátum: `hvac-tessera-v2`** (a kártya `docs/TESSERA.md` 4. pontja): `v2;r=<képarány>` fejléc, kétjegyű 36-os számrendszerű koordináták (0–1295), `P`/`S`/`L`/`B` rekordok. Az értelmező hibakódjai megegyeznek a kártya referencia-értelmezőjéével (`edParseTessera()`); a kapacitás-túllépés (`too_many_*`) hiba, nem csendes elhagyás.
