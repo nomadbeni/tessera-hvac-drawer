@@ -155,14 +155,33 @@ static const VBell kE3_bells[] = {
     {1144, 111, 3, {4, 5, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0}, false},
     {669, 677, 1, {7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, false},
 };
+static const VLabel kE4_labels[] = {
+    {10, 10, 0, 1, "abcdef"},
+    {10, 10, 0, 1, "abcdef"},
+    {10, 10, 0, 1, "abcdef"},
+    {10, 10, 0, 1, "abcdef"},
+    {10, 10, 0, 1, "abcdef"},
+    {10, 10, 0, 1, "abcdef"},
+    {10, 10, 0, 1, "abcdef"},
+    {10, 10, 0, 1, "abcdef"},
+    {10, 10, 0, 1, "abcdef"},
+    {10, 10, 0, 1, "abcdef"},
+    {10, 10, 0, 1, "abcdef"},
+    {10, 10, 0, 1, "abcdef"},
+    {10, 10, 0, 1, "abcdef"},
+    {10, 10, 0, 1, "abcdef"},
+    {10, 10, 0, 1, "abcdef"},
+    {10, 10, 0, 1, "abcdef"},
+};
 
 static const ExportVector EXPORTS[] = {
     {"minimal_1to1", 1, {"v2;r=100;Ps0000zz00;Spu10201,0,t;L2s5k2,1,\302\260C;Bzzzz1,u", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr}, 100, 1, kE0_pipes, 1, kE0_symbols, 1, kE0_labels, 1, kE0_bells},
     {"wide_ratio_optional_fields", 2, {"v2;r=267;Pr00i0i0i0i0zz,1;Pe0g17zj17;Sv3i0i02,2;Sbo4ii00,,,0,u;S", "flvh173;Lqzxl3,,bar;Bz32e01", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr}, 267, 2, kE1_pipes, 3, kE1_symbols, 1, kE1_labels, 1, kE1_bells},
     {"multi_chunk", 3, {"v2;r=171;Ps1i55yh55;Pr2455i077yh77;Ps2p55i099yh99;Pr3b55i0bbyhbb", ";Ps3w55i0ddyhdd;Pr4i55i0ffyhff;Sra4ipp0,0;Sra9wpp0,1;Srafapp0,2;", "Srakppp0,3;Sraq3pp0,4;Sravhpp0,5", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr}, 171, 6, kE2_pipes, 6, kE2_symbols, 0, nullptr, 0, nullptr},
     {"example_hybrid_heating", 10, {"v2;r=171;Ps607m9l7m9leebeee,0;Pr608u6w8u,0;Pr838u908u90hhbehh,0;", "Ps5emm6wmm,1;Ps83mm9lmm9leebeee,1;Pr5eooa7ooa7hhbehh,1;Pg3spp3st", "b;Psdseeqzee;Prdshhwzhh;Prf0gmf0hh;Prgsgngshh;Psfldkflee;Psgseeg", "s7ih37i,2;Psia7ijs7i,2;Prjs8ril8rilhh,2;Pdkz4mkz2z;Pwkmatkmdh;Ps", "m7eem7llnell;Psolllp6ll,3;Psqellssllssmmtemm,3;Psrlkrrlll;Prnzmm", "nzpp;Prtenns6nns6ppkzppkzhh,3;Psqzeeqz7qrl7q;Shp47880,9;Spu7i8u0", ",0,t;Sbo47nn0,a;Spu7imm0,1,t;Stkclfy0;Stkf0fl0;Ssngsfu0,7;Ssnflc", "r0,b;Sv2hp7i0,2,t;Stkkz7q0;Sv3nzll0;Spupsll0,3,t;Ssnrljy0;Sfhuln", "50;Sv2s67q0;Sraul7q0;Sctulb20;Scty6330,8,n,8,u;Lflbxb,1;Lgsit7,1", ",bar;Bvs33456;Bilit7", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr}, 171, 24, kE3_pipes, 18, kE3_symbols, 2, kE3_labels, 2, kE3_bells},
+    {"repetitive_unique_chunks", 5, {"v2;r=100;L0a0a0,1,abcdef;L0a0a0,1,abcdef;L0a0a0,1,abcdef;L0a0a0,", "1,abcdef;L0a0a0,1,abcdef;L0a0a0,1,abcdef;L0a0a0,1,abcdef;L0a0a0,", "1,abcdef;L0a0a0,1,abcdef;L0a0a0,1,abcdef;L0a0a0,1,abcdef;L0a0a0", ",1,abcdef;L0a0a0,1,abcdef;L0a0a0,1,abcdef;L0a0a0,1,abcdef;L0a0a0", ",1,abcdef", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr}, 100, 0, nullptr, 0, nullptr, 16, kE4_labels, 0, nullptr},
 };
-static constexpr int EXPORT_COUNT = 4;
+static constexpr int EXPORT_COUNT = 5;
 
 static const ParseErrorVector PARSE_ERRORS[] = {
     {"parse_error_0", 1, {"v3;r=100", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr}, "bad_version"},
@@ -193,7 +212,8 @@ static const ParseErrorVector PARSE_ERRORS[] = {
     {"parse_error_25", 17, {"v2;r=100", ";", ";", ";", ";", ";", ";", ";", ";", ";", ";", ";", ";", ";", ";", ";", ";"}, "too_many_chunks"},
     {"parse_error_26", 0, {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr}, "empty"},
     {"parse_error_27", 2, {"v2;r=100;", "", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr}, "bad_chunk"},
+    {"parse_error_28", 3, {"v2;r=100;Ps0000zz00;", "Ps0000zz00;", "Ps0000zz00;", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr}, "duplicate_chunk"},
 };
-static constexpr int PARSE_ERROR_COUNT = 28;
+static constexpr int PARSE_ERROR_COUNT = 29;
 
 }  // namespace vectors

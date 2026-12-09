@@ -1382,6 +1382,289 @@
           ]
         }
       }
+    },
+    {
+      "name": "repetitive_unique_chunks",
+      "note": "16 identical labels: naive 64-character chunking repeats a chunk; the exporter must shorten the colliding chunk so all chunks are distinct.",
+      "config": {
+        "canvas": {
+          "width": 1295,
+          "height": 1295
+        },
+        "labels": [
+          {
+            "id": "l0",
+            "x": 10,
+            "y": 10,
+            "entity": "sensor.puffer_felso_homerseklet",
+            "precision": 1,
+            "suffix": "abcdef"
+          },
+          {
+            "id": "l1",
+            "x": 10,
+            "y": 10,
+            "entity": "sensor.puffer_felso_homerseklet",
+            "precision": 1,
+            "suffix": "abcdef"
+          },
+          {
+            "id": "l2",
+            "x": 10,
+            "y": 10,
+            "entity": "sensor.puffer_felso_homerseklet",
+            "precision": 1,
+            "suffix": "abcdef"
+          },
+          {
+            "id": "l3",
+            "x": 10,
+            "y": 10,
+            "entity": "sensor.puffer_felso_homerseklet",
+            "precision": 1,
+            "suffix": "abcdef"
+          },
+          {
+            "id": "l4",
+            "x": 10,
+            "y": 10,
+            "entity": "sensor.puffer_felso_homerseklet",
+            "precision": 1,
+            "suffix": "abcdef"
+          },
+          {
+            "id": "l5",
+            "x": 10,
+            "y": 10,
+            "entity": "sensor.puffer_felso_homerseklet",
+            "precision": 1,
+            "suffix": "abcdef"
+          },
+          {
+            "id": "l6",
+            "x": 10,
+            "y": 10,
+            "entity": "sensor.puffer_felso_homerseklet",
+            "precision": 1,
+            "suffix": "abcdef"
+          },
+          {
+            "id": "l7",
+            "x": 10,
+            "y": 10,
+            "entity": "sensor.puffer_felso_homerseklet",
+            "precision": 1,
+            "suffix": "abcdef"
+          },
+          {
+            "id": "l8",
+            "x": 10,
+            "y": 10,
+            "entity": "sensor.puffer_felso_homerseklet",
+            "precision": 1,
+            "suffix": "abcdef"
+          },
+          {
+            "id": "l9",
+            "x": 10,
+            "y": 10,
+            "entity": "sensor.puffer_felso_homerseklet",
+            "precision": 1,
+            "suffix": "abcdef"
+          },
+          {
+            "id": "l10",
+            "x": 10,
+            "y": 10,
+            "entity": "sensor.puffer_felso_homerseklet",
+            "precision": 1,
+            "suffix": "abcdef"
+          },
+          {
+            "id": "l11",
+            "x": 10,
+            "y": 10,
+            "entity": "sensor.puffer_felso_homerseklet",
+            "precision": 1,
+            "suffix": "abcdef"
+          },
+          {
+            "id": "l12",
+            "x": 10,
+            "y": 10,
+            "entity": "sensor.puffer_felso_homerseklet",
+            "precision": 1,
+            "suffix": "abcdef"
+          },
+          {
+            "id": "l13",
+            "x": 10,
+            "y": 10,
+            "entity": "sensor.puffer_felso_homerseklet",
+            "precision": 1,
+            "suffix": "abcdef"
+          },
+          {
+            "id": "l14",
+            "x": 10,
+            "y": 10,
+            "entity": "sensor.puffer_felso_homerseklet",
+            "precision": 1,
+            "suffix": "abcdef"
+          },
+          {
+            "id": "l15",
+            "x": 10,
+            "y": 10,
+            "entity": "sensor.puffer_felso_homerseklet",
+            "precision": 1,
+            "suffix": "abcdef"
+          }
+        ]
+      },
+      "expect": {
+        "ratio": 100,
+        "chunks": [
+          "v2;r=100;L0a0a0,1,abcdef;L0a0a0,1,abcdef;L0a0a0,1,abcdef;L0a0a0,",
+          "1,abcdef;L0a0a0,1,abcdef;L0a0a0,1,abcdef;L0a0a0,1,abcdef;L0a0a0,",
+          "1,abcdef;L0a0a0,1,abcdef;L0a0a0,1,abcdef;L0a0a0,1,abcdef;L0a0a0",
+          ",1,abcdef;L0a0a0,1,abcdef;L0a0a0,1,abcdef;L0a0a0,1,abcdef;L0a0a0",
+          ",1,abcdef"
+        ],
+        "options": {
+          "schema": [
+            "v2;r=100;L0a0a0,1,abcdef;L0a0a0,1,abcdef;L0a0a0,1,abcdef;L0a0a0,",
+            "1,abcdef;L0a0a0,1,abcdef;L0a0a0,1,abcdef;L0a0a0,1,abcdef;L0a0a0,",
+            "1,abcdef;L0a0a0,1,abcdef;L0a0a0,1,abcdef;L0a0a0,1,abcdef;L0a0a0",
+            ",1,abcdef;L0a0a0,1,abcdef;L0a0a0,1,abcdef;L0a0a0,1,abcdef;L0a0a0",
+            ",1,abcdef"
+          ],
+          "e1": "sensor.puffer_felso_homerseklet"
+        },
+        "warnings": [],
+        "parsed": {
+          "ok": true,
+          "version": 2,
+          "ratio": 100,
+          "pipes": [],
+          "symbols": [],
+          "labels": [
+            {
+              "x": 10,
+              "y": 10,
+              "eIdx": 0,
+              "prec": 1,
+              "unit": "abcdef"
+            },
+            {
+              "x": 10,
+              "y": 10,
+              "eIdx": 0,
+              "prec": 1,
+              "unit": "abcdef"
+            },
+            {
+              "x": 10,
+              "y": 10,
+              "eIdx": 0,
+              "prec": 1,
+              "unit": "abcdef"
+            },
+            {
+              "x": 10,
+              "y": 10,
+              "eIdx": 0,
+              "prec": 1,
+              "unit": "abcdef"
+            },
+            {
+              "x": 10,
+              "y": 10,
+              "eIdx": 0,
+              "prec": 1,
+              "unit": "abcdef"
+            },
+            {
+              "x": 10,
+              "y": 10,
+              "eIdx": 0,
+              "prec": 1,
+              "unit": "abcdef"
+            },
+            {
+              "x": 10,
+              "y": 10,
+              "eIdx": 0,
+              "prec": 1,
+              "unit": "abcdef"
+            },
+            {
+              "x": 10,
+              "y": 10,
+              "eIdx": 0,
+              "prec": 1,
+              "unit": "abcdef"
+            },
+            {
+              "x": 10,
+              "y": 10,
+              "eIdx": 0,
+              "prec": 1,
+              "unit": "abcdef"
+            },
+            {
+              "x": 10,
+              "y": 10,
+              "eIdx": 0,
+              "prec": 1,
+              "unit": "abcdef"
+            },
+            {
+              "x": 10,
+              "y": 10,
+              "eIdx": 0,
+              "prec": 1,
+              "unit": "abcdef"
+            },
+            {
+              "x": 10,
+              "y": 10,
+              "eIdx": 0,
+              "prec": 1,
+              "unit": "abcdef"
+            },
+            {
+              "x": 10,
+              "y": 10,
+              "eIdx": 0,
+              "prec": 1,
+              "unit": "abcdef"
+            },
+            {
+              "x": 10,
+              "y": 10,
+              "eIdx": 0,
+              "prec": 1,
+              "unit": "abcdef"
+            },
+            {
+              "x": 10,
+              "y": 10,
+              "eIdx": 0,
+              "prec": 1,
+              "unit": "abcdef"
+            },
+            {
+              "x": 10,
+              "y": 10,
+              "eIdx": 0,
+              "prec": 1,
+              "unit": "abcdef"
+            }
+          ],
+          "bells": []
+        }
+      }
     }
   ],
   "parse_errors": [
@@ -1569,6 +1852,14 @@
       "schema": [
         "v2;r=100;",
         ""
+      ]
+    },
+    {
+      "error": "duplicate_chunk",
+      "schema": [
+        "v2;r=100;Ps0000zz00;",
+        "Ps0000zz00;",
+        "Ps0000zz00;"
       ]
     }
   ]
