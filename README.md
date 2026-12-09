@@ -13,7 +13,7 @@ Natív LVGL **Tessera** plugin ESP32 érintőkijelzőkre, amely a [HVAC Drawer](
 - **Riasztás elérhetetlenségre:** az `u` jelzős szimbólum-riasztás és a `,u` jelzős harang akkor is riaszt, ha a kötött entitás `unavailable` vagy `unknown`.
 - **Érthető hibaüzenet:** hibás sémánál a plugin semmit nem rajzol, és a hibakódot is kiírja (pl. `bad_ratio`, a kódok listája: a kártya `docs/TESSERA.md` 4.3 pontja). A régi `v1;…` sémát nem rajzolja, újraexportálást kér.
 
-## Telepítés Tesserába
+## Set up (telepítés Tesserába)
 
 1. Nyisd meg a **Tessera** alkalmazást Home Assistantban, majd lépj a **Plugins** fülre.
 2. Kattints az **Add with a link** gombra, és add meg ennek a tárolónak a címét:
@@ -29,6 +29,8 @@ Nem hivatalos bővítmény. Nem áll kapcsolatban a Home Assistant / Open Home F
 ## Tesztek
 
 A `tests/test_schema.cpp` egységtesztek (C++17, ESPHome és LVGL nélkül) a GitHub CI-ben futnak. A közös tesztvektorok (`tests/fixtures/tessera-v2-vectors.json`) a [HVAC Drawer](https://github.com/nomadbeni/ha-hvac-drawer) kártya `test/fixtures/tessera-v2-vectors.json` fájljának változatlan másolatai; a `python3 tools/gen_vectors.py` ezekből készíti a `tests/tessera_v2_vectors.h` fejlécet (a CI ellenőrzi, hogy naprakész-e).
+
+A CI ezenkívül két külső ellenőrzést futtat rögzített (commit SHA-ra kötött) Tessera-változatokkal: a Tessera hivatalos plugin-ellenőrzőjét (`MaxGramser/tessera-plugins` `tools/check.py`: manifest, fordítások, README, CHANGELOG, kódszabályok), valamint egy ESPHome firmware-fordítást, amely a Tessera Guition 4848S040 képernyő-konfigurációjába építi be a plugint (ugyanúgy, ahogy a Tessera saját CI-je a `host_probe` mintaplugint). Ez csak azt bizonyítja, hogy a kód lefordul; valódi kijelzős próbát nem helyettesít.
 
 ## MI-jelölés
 

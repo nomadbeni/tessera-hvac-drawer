@@ -4,11 +4,23 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
+# The Tessera this repository is checked against, pinned to commits (not branches), so a run is reproducible and an
+# upstream change does not turn a green commit red. Raise them by hand (gh api repos/<repo>/commits/<branch> --jq .sha).
+#  - TESSERA_PLUGINS_SHA: MaxGramser/tessera-plugins main (tools/check.py, the official plugin check)
+#  - TESSERA_CORE_SHA:    MaxGramser/homeassistant_espscreen main (the released core: plugin_api.h, plugin_manifest.py,
+#                         boards.json, the Guition screen configuration and the ESPHome version of the add-on)
+env:
+  TESSERA_PLUGINS_SHA: 2a2bc9d864a46a9f69ea495073ee00705bea1ce1
+  TESSERA_CORE_SHA: ef3a419f74e972a4360fbcada473ebbd625b2488
+
 jobs:
   schema-tests:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Check that the generated test vector header is up to date
         run: python3 tools/gen_vectors.py --check
       - name: Compile and run C++ schema unit tests
@@ -19,3 +31,96 @@ jobs:
         run: |
           python3 -m pip install pyyaml
           python3 -c "import json, yaml; yaml.safe_load(open('tessera-plugin.yaml')); yaml.safe_load(open('plugin.yaml')); yaml.safe_load(open('preview.yaml')); json.load(open('translations/en.json')); json.load(open('translations/hu.json')); json.load(open('tests/fixtures/tessera-v2-vectors.json')); print('YAML/JSON OK')"
+
+  # The official Tessera plugin check (tessera-plugins tools/check.py): the app's own manifest check
+  # (plugin_manifest.py), the translations, README ("## Set up"), CHANGELOG ("## <version>"), plugin.yaml and the code
+  # rules of docs/FIRMWARE_API.md (no lv_color_hex or 0xRRGGBB colours, no LVGL taps, timers or fonts of its own).
+  # The manifest module and boards.json come from the pinned core checkout, not from a branch download.
+  tessera-plugin-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          path: hvac_drawer
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: MaxGramser/tessera-plugins
+          ref: ${{ env.TESSERA_PLUGINS_SHA }}
+          path: tessera-plugins
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: MaxGramser/homeassistant_espscreen
+          ref: ${{ env.TESSERA_CORE_SHA }}
+          path: tessera
+          sparse-checkout: screen_manager/app
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: python -m pip install pyyaml
+      - name: tessera-plugins tools/check.py
+        env:
+          TESSERA_MANIFEST: ${{ github.workspace }}/tessera/screen_manager/app/plugin_manifest.py
+          TESSERA_BOARDS: ${{ github.workspace }}/tessera/screen_manager/app/boards.json
+        run: python tessera-plugins/tools/check.py "$GITHUB_WORKSPACE/hvac_drawer"
+
+  # hvac_drawer.cpp compiled for real: the Guition ESP32-S3-4848S040 screen of the pinned Tessera core with this plugin
+  # in it, the way the app builds a screen with plugins (its plugin.yaml as a package, its components as a local
+  # source) and the way Tessera's own tools/check.sh builds its host_probe plugin. With the add-on's ESPHome version
+  # (screen_manager/Dockerfile) and placeholder secrets; nothing is flashed.
+  firmware-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          path: hvac_drawer
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: MaxGramser/homeassistant_espscreen
+          ref: ${{ env.TESSERA_CORE_SHA }}
+          path: tessera
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: ESPHome version of the Tessera add-on
+        id: esphome
+        run: |
+          version=$(sed -n 's|^FROM ghcr.io/esphome/esphome:\([0-9][0-9.]*\).*|\1|p' tessera/screen_manager/Dockerfile)
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - run: python -m pip install "esphome==${{ steps.esphome.outputs.version }}"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: |
+            ~/.cache/esphome
+            ~/.platformio
+          key: esphome-tools-${{ runner.os }}-${{ steps.esphome.outputs.version }}-${{ env.TESSERA_CORE_SHA }}
+          restore-keys: |
+            esphome-tools-${{ runner.os }}-${{ steps.esphome.outputs.version }}-
+      - name: Screen configuration with the plugin
+        run: |
+          config="$GITHUB_WORKSPACE/work/config"
+          mkdir -p "$config/checkout"
+          ln -s "$GITHUB_WORKSPACE/tessera/components" "$config/components"
+          ln -s "$GITHUB_WORKSPACE/tessera/fonts" "$config/fonts"
+          ln -s "$GITHUB_WORKSPACE/tessera/packages" "$config/packages"
+          cp tessera/checkout/guition.yaml "$config/checkout/check-guition.yaml"
+          cat > "$config/checkout/secrets.yaml" <<'EOF'
+          # Placeholders for the CI build; nothing here is a real key.
+          wifi_ssid: "check-wifi"
+          wifi_password: "check-wifi-password"
+          api_encryption_key: "Y2hlY2stYnVpbGQtcGxhY2Vob2xkZXIta2V5LTMyYnk="
+          ota_password: "check-build-ota-password-0000000"
+          ap_password: "check-ap-passwd0"
+          EOF
+          cat > "$config/checkout/check-plugin.yaml" <<EOF
+          packages:
+            screen: !include check-guition.yaml
+            plugin_hvac_drawer: !include $GITHUB_WORKSPACE/hvac_drawer/plugin.yaml
+          external_components:
+            - source: {type: local, path: $GITHUB_WORKSPACE/hvac_drawer/components}
+          EOF
+          cat "$config/checkout/check-plugin.yaml"
+      - name: ESPHome compile (Guition 4848S040 + hvac_drawer)
+        working-directory: work/config/checkout
+        run: esphome -s DEVICE_NAME check-plugin -s DEVICE_FRIENDLY_NAME "Check plugin" compile check-plugin.yaml
