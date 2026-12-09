@@ -1,6 +1,6 @@
 # HVAC Drawer – Tessera Plugin
 
-Natív LVGL **Tessera** plugin ESP32 érintőkijelzőkre, amely a [HVAC Drawer](https://github.com/nomadbeni/ha-hvac-drawer) Home Assistant Lovelace kártya szerkesztőjéből exportált kompakt gépészeti sémát (`hvac-tessera-v1`) jeleníti meg élő állapotokkal és érintéses vezérléssel.
+Natív LVGL **Tessera** plugin ESP32 érintőkijelzőkre, amely a [HVAC Drawer](https://github.com/nomadbeni/ha-hvac-drawer) Home Assistant Lovelace kártya szerkesztőjéből exportált kompakt gépészeti sémát (`hvac-tessera-v2`) jeleníti meg élő állapotokkal és érintéses vezérléssel.
 
 ## Funkciók
 
@@ -8,6 +8,10 @@ Natív LVGL **Tessera** plugin ESP32 érintőkijelzőkre, amely a [HVAC Drawer](
 - **Érintéses vezérlés:** az interaktív (`toggle`) szimbólumokra koppintva közvetlenül kapcsolja a kötött Home Assistant entitást (`homeassistant.toggle`).
 - **Teljes képernyős kártyanézet:** a csempe üres részére koppintva teljes képernyős nézet nyílik nagyobb érintési felületekkel.
 - **Akár 12 Home Assistant entitás (`e1`–`e12`)** egyetlen csempén belül, a Tessera Plugin API `0.31` 1280 B (`OPTIONS_BYTES`) korlátjához tervezve.
+- **Darabolt séma:** a `schema` opció szöveglista (`multiple: 16`, elemenként legfeljebb 64 karakter, mert a Tessera egy szöveges opciója ennyit enged); a plugin az elemeket sorrendben összefűzi (legfeljebb 1024 karakter).
+- **Torzításmentes rajz:** a séma fejléce (`v2;r=…`) hordozza a rajzlap képarányát; a plugin egységes léptékkel, középre igazítva rajzol, és az érintésvizsgálat ugyanezt a leképezést használja.
+- **Riasztás elérhetetlenségre:** az `u` jelzős szimbólum-riasztás és a `,u` jelzős harang akkor is riaszt, ha a kötött entitás `unavailable` vagy `unknown`.
+- **Érthető hibaüzenet:** hibás sémánál a plugin semmit nem rajzol, és a hibakódot is kiírja (pl. `bad_ratio`, a kódok listája: a kártya `docs/TESSERA.md` 4.3 pontja). A régi `v1;…` sémát nem rajzolja, újraexportálást kér.
 
 ## Telepítés Tesserába
 
@@ -16,22 +20,28 @@ Natív LVGL **Tessera** plugin ESP32 érintőkijelzőkre, amely a [HVAC Drawer](
    `https://github.com/nomadbeni/tessera-hvac-drawer`
 3. Pipáld ki a kijelző(ke)t, amelyekre telepíteni szeretnéd, majd alkalmazd (a Tessera belefordítja a firmware-be).
 4. A **Layout** szerkesztőben helyezd el az **HVAC Schematic** (`Gépészeti séma`) csempét.
-5. A **HVAC Drawer** kártya grafikus szerkesztőjében nyisd meg az **Import / Export** ablakot, válaszd a **Tessera (kompakt séma)** formátumot, másold át a `v1;…` szöveget a `schema` mezőbe, majd állítsd be az `e1`–`e12` entitásokat a kiírt táblázat alapján.
+5. A **HVAC Drawer** kártya (1.3.0 vagy újabb) grafikus szerkesztőjében nyisd meg az **Import / Export** ablakot, és válaszd a **Tessera (kompakt séma, v2)** formátumot. A `v2;r=…` kezdetű séma soronként legfeljebb 64 karakteres darabokban jelenik meg: a csempe `schema` listájába **soronként egy elemet** vegyél fel, **ugyanabban a sorrendben**. Ezután állítsd be az `e1`–`e12` entitásokat a kiírt táblázat alapján.
 
 ## Felelősség és védjegyek
 
 Nem hivatalos bővítmény. Nem áll kapcsolatban a Home Assistant / Open Home Foundation, sem a Tessera projekt készítőivel. A Tessera licence AGPL-3.0; ez a tároló nem tartalmaz a Tesserából átvett kódot, kizárólag a nyilvános Plugin API (`0.31`) felületére épít MIT licenc alatt.
 
+## Tesztek
+
+A `tests/test_schema.cpp` egységtesztek (C++17, ESPHome és LVGL nélkül) a GitHub CI-ben futnak. A közös tesztvektorok (`tests/fixtures/tessera-v2-vectors.json`) a [HVAC Drawer](https://github.com/nomadbeni/ha-hvac-drawer) kártya `test/fixtures/tessera-v2-vectors.json` fájljának változatlan másolatai; a `python3 tools/gen_vectors.py` ezekből készíti a `tests/tessera_v2_vectors.h` fejlécet (a CI ellenőrzi, hogy naprakész-e).
+
 ## MI-jelölés
 
-A tárolóban minden kódot és leírást teljes egészében mesterséges intelligencia (Gemini, Google) készíti; minden kiadás előtt egy másik, független MI ellenőrzi.
+A tárolóban minden kódot és leírást teljes egészében mesterséges intelligencia (Gemini, Google; Claude, Anthropic) készíti; minden kiadás előtt egy másik, független MI ellenőrzi.
 
 ---
 
 ## English summary
 
-**HVAC Drawer – Tessera Plugin** is an unofficial, MIT-licensed native LVGL plugin for [Tessera](https://github.com/MaxGramser/homeassistant_espscreen) ESP32 touch displays (Plugin API `0.31`). It renders compact `hvac-tessera-v1` mechanical schematics exported from the [HVAC Drawer](https://github.com/nomadbeni/ha-hvac-drawer) Home Assistant Lovelace card, with live states for up to 12 entities (`e1`–`e12`), alarm badges, tap-to-toggle control (`homeassistant.toggle`), and a full-screen detail card.
+**HVAC Drawer – Tessera Plugin** is an unofficial, MIT-licensed native LVGL plugin for [Tessera](https://github.com/MaxGramser/homeassistant_espscreen) ESP32 touch displays (Plugin API `0.31`). It renders compact `hvac-tessera-v2` mechanical schematics exported from the [HVAC Drawer](https://github.com/nomadbeni/ha-hvac-drawer) Home Assistant Lovelace card, with live states for up to 12 entities (`e1`–`e12`), alarm badges, tap-to-toggle control (`homeassistant.toggle`), and a full-screen detail card.
+
+The `schema` option is a text list (`multiple: 16`): paste the exported `v2;r=…` lines (each at most 64 characters, Tessera's text option limit) one per item, in order; the plugin joins them. The header carries the drawing's aspect ratio, so the schematic is drawn at one uniform, centred scale and taps are tested with the same mapping. Symbol alarms with the `u` flag and bells with `,u` also alarm when the entity is `unavailable` or `unknown`. An invalid schema draws nothing and shows its error code; the legacy `v1;…` format is no longer drawn (export again as v2). Shared test vectors are a verbatim copy of the card's `test/fixtures/tessera-v2-vectors.json`, turned into a C++ header by `tools/gen_vectors.py`.
 
 ### AI notice
 
-All code and documentation in this repository are created entirely by AI (Gemini, Google) and reviewed by another independent AI before each release.
+All code and documentation in this repository are created entirely by AI (Gemini, Google; Claude, Anthropic) and reviewed by another independent AI before each release.

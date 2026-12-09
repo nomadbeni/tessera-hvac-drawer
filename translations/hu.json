@@ -3,6 +3,7 @@
   "screen": {
     "empty": "Illessz be HVAC sémát",
     "bad_schema": "Hibás HVAC séma",
+    "legacy_v1": "Régi v1 séma: exportáld újra v2 formátumban",
     "alarm_one": "1 riasztás",
     "alarm_many": "{n} riasztás",
     "ok": "Minden rendben"
@@ -13,8 +14,8 @@
     "tile_name": "Gépészeti séma",
     "tile_example": "Élő fűtőkör szivattyúval, kazánnal és hőmérsékletekkel",
     "card_name": "Gépészeti séma",
-    "opt_schema": "Kompakt séma (hvac-tessera-v1)",
-    "opt_schema_hint": "Illeszd be a v1;... szöveget a HVAC Drawer szerkesztő Import / Export -> Tessera nézetéből.",
+    "opt_schema": "Kompakt séma (hvac-tessera-v2), elemenként egy darab",
+    "opt_schema_hint": "Illeszd be a HVAC Drawer szerkesztő Import / Export -> Tessera nézetének v2;r=... sorait, soronként egy elembe, sorrendben.",
     "opt_e1": "Entitás e1",
     "opt_e2": "Entitás e2",
     "opt_e3": "Entitás e3",

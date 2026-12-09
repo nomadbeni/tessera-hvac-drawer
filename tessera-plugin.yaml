@@ -1,5 +1,5 @@
 id: hvac_drawer
-version: 0.1.0
+version: 0.2.0
 api: "0.31"
 icon: radiator
 maintainer: nomadbeni
@@ -24,7 +24,7 @@ tiles:
     memory: 1400
     example: tile_example
     options:
-      - { id: schema, kind: text, label: opt_schema, hint: opt_schema_hint }
+      - { id: schema, kind: text, multiple: 16, label: opt_schema, hint: opt_schema_hint }
       - { id: e1, kind: entity, domains: [switch, binary_sensor, sensor, climate, fan, valve, water_heater, input_boolean], attributes: [unit_of_measurement, device_class, hvac_action], label: opt_e1 }
       - { id: e2, kind: entity, domains: [switch, binary_sensor, sensor, climate, fan, valve, water_heater, input_boolean], attributes: [unit_of_measurement, device_class, hvac_action], label: opt_e2 }
       - { id: e3, kind: entity, domains: [switch, binary_sensor, sensor, climate, fan, valve, water_heater, input_boolean], attributes: [unit_of_measurement, device_class, hvac_action], label: opt_e3 }

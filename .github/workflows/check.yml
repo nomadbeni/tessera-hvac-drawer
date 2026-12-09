@@ -9,6 +9,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Check that the generated test vector header is up to date
+        run: python3 tools/gen_vectors.py --check
       - name: Compile and run C++ schema unit tests
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror tests/test_schema.cpp -o /tmp/test_schema
@@ -16,4 +18,4 @@ jobs:
       - name: Validate YAML and JSON syntax
         run: |
           python3 -m pip install pyyaml
-          python3 -c "import json, yaml; yaml.safe_load(open('tessera-plugin.yaml')); yaml.safe_load(open('plugin.yaml')); yaml.safe_load(open('preview.yaml')); json.load(open('translations/en.json')); json.load(open('translations/hu.json')); print('YAML/JSON OK')"
+          python3 -c "import json, yaml; yaml.safe_load(open('tessera-plugin.yaml')); yaml.safe_load(open('plugin.yaml')); yaml.safe_load(open('preview.yaml')); json.load(open('translations/en.json')); json.load(open('translations/hu.json')); json.load(open('tests/fixtures/tessera-v2-vectors.json')); print('YAML/JSON OK')"
