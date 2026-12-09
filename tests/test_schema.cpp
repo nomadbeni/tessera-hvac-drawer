@@ -537,6 +537,182 @@ static std::string read_file(const char *path) {
   return out;
 }
 
+
+static const char *const ALL_KINDS[] = {"bo", "hp", "eh", "pv", "tk", "pu", "v2", "v3", "ra", "fh",
+                                        "mf", "fn", "dm", "ch", "hx", "fl", "sn", "ct", "mt"};
+
+static void test_glyphs() {
+  // Issue #6: each of the 19 categories has a drawing of its own, all within the grid; others get the crossed box.
+  const Glyph fallback = symbol_glyph("cu");
+  CHECK(fallback.count > 0);
+  CHECK(symbol_glyph("zz").prims == fallback.prims);
+  for (size_t i = 0; i < sizeof(ALL_KINDS) / sizeof(ALL_KINDS[0]); ++i) {
+    Glyph g = symbol_glyph(ALL_KINDS[i]);
+    CHECK_CTX(g.count > 0 && g.count <= MAX_GLYPH_PRIMS, ALL_KINDS[i]);
+    CHECK_CTX(g.prims != fallback.prims, ALL_KINDS[i]);
+    for (size_t j = 0; j < i; ++j) CHECK_CTX(symbol_glyph(ALL_KINDS[j]).prims != g.prims, ALL_KINDS[i]);
+    for (int k = 0; k < g.count; ++k) {
+      const GlyphPrim &p = g.prims[k];
+      CHECK_CTX(p.a >= -GLYPH_HALF && p.a <= GLYPH_HALF && p.b >= -GLYPH_HALF && p.b <= GLYPH_HALF, ALL_KINDS[i]);
+      if (p.op == GlyphOp::LINE || p.op == GlyphOp::RECT) {
+        CHECK_CTX(p.c >= -GLYPH_HALF && p.c <= GLYPH_HALF && p.d >= -GLYPH_HALF && p.d <= GLYPH_HALF, ALL_KINDS[i]);
+      } else {
+        // A circle stays inside the grid; an arc's start is one of the eight 45-degree steps.
+        CHECK_CTX(p.c > 0 && std::abs(p.a) + p.c <= GLYPH_HALF && std::abs(p.b) + p.c <= GLYPH_HALF, ALL_KINDS[i]);
+        CHECK_CTX(p.op != GlyphOp::ARC || (p.d >= 0 && p.d < 8), ALL_KINDS[i]);
+      }
+    }
+  }
+  CHECK(bell_glyph().count > 0 && bell_glyph().prims != fallback.prims);
+
+  // Rotation: rot 1 turns right into down (90 degrees clockwise on a screen), four turns are the identity.
+  int x = 0, y = 0;
+  rotate_glyph_point(0, 5, -2, x, y);
+  CHECK(x == 5 && y == -2);
+  rotate_glyph_point(1, 5, 0, x, y);
+  CHECK(x == 0 && y == 5);
+  rotate_glyph_point(2, 5, -2, x, y);
+  CHECK(x == -5 && y == 2);
+  rotate_glyph_point(3, 5, 0, x, y);
+  CHECK(x == 0 && y == -5);
+  int px = 3, py = -7;
+  for (int r = 0; r < 4; ++r) {
+    int nx = 0, ny = 0;
+    rotate_glyph_point(1, px, py, nx, ny);
+    px = nx;
+    py = ny;
+  }
+  CHECK(px == 3 && py == -7);
+
+  // Scale: the grid's edge lands inside the box, symmetric around the centre.
+  CHECK(glyph_scale_px(GLYPH_HALF, 48) == 22 && glyph_scale_px(-GLYPH_HALF, 48) == -22);
+  CHECK(glyph_scale_px(0, 48) == 0);
+  CHECK(glyph_scale_px(GLYPH_HALF, 10) <= 5 && glyph_scale_px(GLYPH_HALF, 1) >= 0);
+}
+
+static void test_position() {
+  // Issue #6: the valve and damper categories show a position; current_position first, then a state in percent.
+  CHECK(symbol_has_position("v2") && symbol_has_position("v3") && symbol_has_position("dm"));
+  CHECK(!symbol_has_position("pu") && !symbol_has_position("cu"));
+  EntityState e;
+  set_state(e, "valve.kor1", "open");
+  CHECK(entity_position(e) == -1);
+  e.position = clamp_position(42.4, true);
+  CHECK(e.position == 42 && entity_position(e) == 42);
+  CHECK(clamp_position(150, true) == 100 && clamp_position(-3, true) == 0 && clamp_position(50, false) == -1);
+  set_state(e, "valve.kor1", "unavailable");
+  e.position = 30;
+  CHECK(entity_position(e) == -1);
+  EntityState s;
+  set_state(s, "sensor.szelep_allas", "67.6");
+  std::strcpy(s.unit, "%");
+  CHECK(entity_position(s) == 68);
+  std::strcpy(s.state, "120");
+  CHECK(entity_position(s) == 100);
+  std::strcpy(s.state, "abc");
+  CHECK(entity_position(s) == -1);
+  std::strcpy(s.state, "50");
+  std::strcpy(s.unit, "°C");
+  CHECK(entity_position(s) == -1);
+}
+
+static void test_flow_dash() {
+  // Issue #6: without the animation a pipe looks as its medium; with it a flowing pipe steps each second.
+  for (uint32_t ph = 0; ph < 4; ++ph) {
+    Dash d = pipe_dash(false, PipeFlow::FLOWING, false, ph, 1);
+    CHECK(d.width == 0 && d.gap == 0);
+    Dash r = pipe_dash(true, PipeFlow::FLOWING, false, ph, 1);
+    CHECK(r.width == 8 && r.gap == 4);
+    Dash idle = pipe_dash(false, PipeFlow::IDLE, true, ph, 1);
+    CHECK(idle.width == 0 && idle.gap == 0);
+  }
+  Dash s0 = pipe_dash(false, PipeFlow::FLOWING, true, 0, 2);
+  Dash s1 = pipe_dash(false, PipeFlow::FLOWING, true, 1, 2);
+  CHECK(s0.width == 0 && s1.width == 6 && s1.gap == 6);
+  Dash r0 = pipe_dash(true, PipeFlow::FLOWING, true, 2, 1);
+  Dash r1 = pipe_dash(true, PipeFlow::FLOWING, true, 3, 1);
+  CHECK(r0.width == 8 && r1.width == 4 && r1.gap == 8);
+  // A dashed medium stays dashed in every phase (rule 1: the medium is not told by colour alone).
+  CHECK(r1.gap > 0 && r0.gap > 0);
+  CHECK(pipe_dash(false, PipeFlow::FLOWING, true, 1, 0).width == 3);  // unit floor 1
+}
+
+static void test_bell_list() {
+  // Issue #6: the bell's alarm list, its title key and its count text (none on a quiet bell).
+  EntityState st[MAX_ENTITIES];
+  set_state(st[0], "binary_sensor.kazan_hiba", "on");
+  std::strcpy(st[0].device_class, "problem");
+  set_state(st[1], "binary_sensor.nyomas", "off");
+  std::strcpy(st[1].device_class, "problem");
+  set_state(st[2], "binary_sensor.fust", "unavailable");
+  BellRec b;
+  b.count = 4;
+  b.entity_idxs[0] = 0;
+  b.entity_idxs[1] = 1;
+  b.entity_idxs[2] = 2;
+  b.entity_idxs[3] = 0;  // a repeat is listed once
+  int8_t out[MAX_BELL_ENTITIES];
+  CHECK(bell_alarm_slots(b, st, out) == 1 && out[0] == 0);
+  b.unavail = true;
+  CHECK(bell_alarm_slots(b, st, out) == 2 && out[0] == 0 && out[1] == 2);
+  CHECK(std::strcmp(alarm_title_key(0), "ok") == 0);
+  CHECK(std::strcmp(alarm_title_key(1), "alarm_one") == 0);
+  CHECK(std::strcmp(alarm_title_key(5), "alarm_many") == 0);
+  CHECK(std::strcmp(bell_count_text(0), "") == 0);
+  CHECK(std::strcmp(bell_count_text(3), "3") == 0);
+  CHECK(std::strcmp(bell_count_text(99), "12") == 0);
+  char buf[32];
+  fill_count("{n} riasztás", 3, buf, sizeof(buf));
+  CHECK(std::strcmp(buf, "3 riasztás") == 0);
+  fill_count("{n}/{n}", 12, buf, 4);
+  CHECK(std::strcmp(buf, "12/") == 0);
+  fill_name("Kapcsolod: {name}?", "Szivattyú", buf, sizeof(buf));
+  CHECK(std::strcmp(buf, "Kapcsolod: Szivattyú?") == 0);
+  fill_name("{name}", nullptr, buf, sizeof(buf));
+  CHECK(buf[0] == '\0');
+
+  // A tap on a bell: its square (plus slop) around the mapped centre.
+  SchemaDoc doc;
+  CHECK(parse_one("v2;r=100;B00000", doc) == ParseError::OK);
+  Viewport vp = fit_viewport(100, 120, 120, 10);
+  int bx = map_x(vp, 0), by = map_y(vp, 0);
+  CHECK(hit_test_bell(doc, vp, bx, by, 20, 2) == 0);
+  CHECK(hit_test_bell(doc, vp, bx + 12, by, 20, 2) == 0);
+  CHECK(hit_test_bell(doc, vp, bx + 13, by, 20, 2) == -1);
+}
+
+static void test_card_list() {
+  // Issue #6: the card lists every slot with an entity; the ones a symbol switches get a switch.
+  SchemaDoc doc;
+  CHECK(parse_one("v2;r=150;Spu10201,0,t;Sv210201,2;Ssn10201,3", doc) == ParseError::OK);
+  EntityState st[MAX_ENTITIES];
+  set_state(st[0], "switch.szivattyu", "on");
+  set_state(st[2], "valve.kor1", "closed");
+  set_state(st[3], "sensor.homerseklet", "54.2");
+  CardRow rows[MAX_ENTITIES];
+  int n = card_rows(doc, st, rows);
+  CHECK(n == 3);
+  CHECK(rows[0].entity_idx == 0 && rows[0].toggle);
+  CHECK(rows[1].entity_idx == 2 && !rows[1].toggle);
+  CHECK(rows[2].entity_idx == 3 && !rows[2].toggle);
+  CHECK(entity_is_on(st[0]) && !entity_is_on(st[2]));
+  set_state(st[0], "switch.szivattyu", "unavailable");
+  CHECK(!entity_is_on(st[0]));
+
+  // Wide card: the list on the right; tall card: below. Never more than half, at least the minimum.
+  CardSplit w = card_split(800, 400, 200);
+  CHECK(w.list_x == 480 && w.list_w == 320 && w.map_w == 480 && w.map_h == 400 && w.list_y == 0);
+  CardSplit t = card_split(400, 800, 200);
+  CHECK(t.list_y == 480 && t.list_h == 320 && t.map_h == 480 && t.map_w == 400);
+  CardSplit m = card_split(500, 380, 300);
+  CHECK(m.list_w == 250 && m.map_w == 250);
+  CHECK(rows_that_fit(400, 60) == 6 && rows_that_fit(2000, 60) == MAX_ENTITIES && rows_that_fit(50, 60) == 0);
+  CHECK(card_row_at(500, 70, w, 60, 3) == 1);
+  CHECK(card_row_at(500, 190, w, 60, 3) == -1);  // the fourth row is not shown
+  CHECK(card_row_at(100, 70, w, 60, 3) == -1);   // on the drawing
+  CHECK(in_rect(5, 5, 0, 0, 10, 10) && !in_rect(10, 5, 0, 0, 10, 10));
+}
+
 // The `memory:` of the first tile in tessera-plugin.yaml (the tests run from the repository root).
 static int manifest_memory() {
   std::string y = read_file("tessera-plugin.yaml");
@@ -546,20 +722,27 @@ static int manifest_memory() {
 }
 
 static void test_code_rules() {
-  // Rule 10: every symbol kind has a text key, and both translations carry every key.
-  const char *kinds[] = {"bo", "hp", "eh", "pv", "tk", "pu", "v2", "v3", "ra", "fh",
-                         "mf", "fn", "dm", "ch", "hx", "fl", "sn", "ct", "mt", "zz"};
+  // Rule 10: every text the code shows is in both translations (issue #6's popups and the card's list among them).
   const std::string en = read_file("translations/en.json");
   const std::string hu = read_file("translations/hu.json");
   CHECK(!en.empty() && !hu.empty());
-  for (const char *k : kinds) {
-    const char *key = symbol_text_key(k);
-    CHECK_CTX(std::strncmp(key, "sym_", 4) == 0, k);
+  const char *keys[] = {"empty", "bad_schema", "legacy_v1", "alarm_one", "alarm_many", "ok", "switch",
+                        "cancel", "confirm_q", "on", "off", "opt_animate", "opt_confirm"};
+  for (const char *key : keys) {
     std::string quoted = std::string("\"") + key + "\":";
     CHECK_CTX(en.find(quoted) != std::string::npos, key);
     CHECK_CTX(hu.find(quoted) != std::string::npos, key);
   }
-  CHECK(std::strcmp(symbol_text_key("zz"), "sym_unknown") == 0);
+  CHECK(en.find("{n}") != std::string::npos && hu.find("{n}") != std::string::npos);
+  CHECK(en.find("{name}") != std::string::npos && hu.find("{name}") != std::string::npos);
+  // The symbols are drawn now, not written: no short marks are left in the translations.
+  CHECK(en.find("\"sym_") == std::string::npos && hu.find("\"sym_") == std::string::npos);
+
+  // The manifest offers the two new toggles and asks for the valves' position.
+  const std::string y = read_file("tessera-plugin.yaml");
+  CHECK(y.find("id: animate, kind: toggle, default: false") != std::string::npos);
+  CHECK(y.find("id: confirm, kind: toggle, default: false") != std::string::npos);
+  CHECK(y.find("current_position") != std::string::npos);
 
   // Rule 1: return-type media are dashed as well as toned; supply and return differ in both.
   CHECK(!medium_style('s').dashed && medium_style('r').dashed);
@@ -584,6 +767,11 @@ int main() {
   test_scaling();
   test_alarms();
   test_states();
+  test_glyphs();
+  test_position();
+  test_flow_dash();
+  test_bell_list();
+  test_card_list();
   test_code_rules();
   if (g_failures) {
     std::printf("test_schema: %d of %d checks FAILED\n", g_failures, g_checks);
