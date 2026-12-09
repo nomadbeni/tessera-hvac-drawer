@@ -19,6 +19,13 @@
 ### Removed
 - A `hvac-tessera-v1` megjelenítése: a régi séma `legacy_v1` hibát ad („exportáld újra v2 formátumban”). A v1 nem hordozott képarányt, és a 64 karakteres szövegopción át nem juthatott el a kijelzőre.
 
+### Fixed
+- **#3, Tessera kódszabályok:** a színek témaszerepből és `Tone`-ból jönnek (`lv_color_hex` nélkül, `ui::tone_color`, `theme::OFF`); a közegeket a tónus mellett szaggatás is megkülönbözteti (visszatérő, cirkulációs és elszívott levegő szaggatott). A nem létező `tessera::theme` névtér helyett `theme::` (fordítási hiba).
+- Minden LVGL objektum a `create()`/`open()`-ben jön létre a v2 teljes kapacitására (24 cső, 24 szimbólum, 16 felirat, 6 harang); az `on_state` csak elhelyez, elrejt/megjelenít és újrafest, a séma változását továbbra is az FNV-ujjlenyomat jelzi.
+- Őszinte `memory`: 1400 B helyett 15 360 B, a `estimated_view_bytes()` becslés (14 968 B) alapján; a teszt ellenőrzi, hogy a manifest értéke ≥ becslés és ≤ 16 384 B, a chipre fordításkor `static_assert` tartja a nézet méretét a becslésen belül. A kapacitások nem csökkentek (a kártya exportálója 24/24/16/6-ra számol); helyette az áramlást a cső vastagsága és fedettsége jelzi (nincs külön szaggatott áramlásvonal), a szimbólum iránya a keret egyik oldala (nincs külön jelölőobjektum), és az 1280 B-os összefűző puffer csak az értelmezés idejére foglalt PSRAM-lista, nem a nézet tagja.
+- `ui::takes_taps` a `create()`/`open()`-ben minden szimbólumdobozon; csak az interaktív szimbólum marad kattintható.
+- A szimbólumok rövidítései („BO”, „RAD”, „FAN”…) a `translations/` fájlokba kerültek (`sym_*` kulcsok).
+
 ## [0.1.0] – Unreleased
 
 ### Added
