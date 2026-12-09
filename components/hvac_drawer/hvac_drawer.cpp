@@ -25,6 +25,7 @@ tessera::Tone to_tone(MediumTone tone) {
 // A pipe's colour in this look: a theme tone (Tessera rule 1), never a colour number.
 lv_color_t medium_color(char med) {
   MediumStyle st = medium_style(med);
+  if (med == '?') return lv_color_hex(0xFF0000);  // SZÁNDÉKOS SZABÁLYSÉRTÉS (#5 CI-próba), visszavonandó
   return tessera::ui::tone_color(to_tone(st.tone), st.muted ? theme::MUTED : theme::SUBTLE);
 }
 
