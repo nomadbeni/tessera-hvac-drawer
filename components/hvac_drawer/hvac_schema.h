@@ -1005,7 +1005,9 @@ inline void fill_name(const char *tmpl, const char *name, char *out, size_t out_
 
 // The text drawn on a bell: nothing while all is well (no "0"), else the count.
 inline const char *bell_count_text(int active) {
-  static const char *const NUMS[] = {"", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"};
+  static const char *const NUMS[] = {"",   "1",  "2",  "3",  "4",  "5",  "6",  "7",  "8",  "9",
+                                     "10", "11", "12", "13", "14", "15", "16", "17", "18"};
+  static_assert(sizeof(NUMS) / sizeof(NUMS[0]) == MAX_BELL_ENTITIES + 1, "a count text for every bell entity");
   if (active <= 0) return "";
   if (active > MAX_BELL_ENTITIES) active = MAX_BELL_ENTITIES;
   return NUMS[active];

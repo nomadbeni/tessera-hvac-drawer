@@ -735,7 +735,8 @@ static void test_bell_list() {
   CHECK(std::strcmp(alarm_title_key(5), "alarm_many") == 0);
   CHECK(std::strcmp(bell_count_text(0), "") == 0);
   CHECK(std::strcmp(bell_count_text(3), "3") == 0);
-  CHECK(std::strcmp(bell_count_text(99), "12") == 0);
+  CHECK(std::strcmp(bell_count_text(99), "18") == 0);
+  CHECK(std::strcmp(bell_count_text(13), "13") == 0);
   char buf[32];
   fill_count("{n} riasztás", 3, buf, sizeof(buf));
   CHECK(std::strcmp(buf, "3 riasztás") == 0);
