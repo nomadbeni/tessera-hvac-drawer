@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1
+- Állapot: fejlesztői változat; valódi Tessera kijelzőn még nem próbálták.
+- Javítás: **A csempe mindig az „Illessz be HVAC sémát” üzenetet mutatta**, akkor is, ha a `schema` lista ki volt töltve. A plugin az opciókat (`schema`, `animate`, `confirm`, `e1`–`e12`) az `on_state` adataiban (`data["options"]`) kereste, de a Tessera ezeket csak a `Tile::create()` kapja meg (`TileContext.options`, a létrehozás után már nem érhetők el). Az `on_state` adataiban csak az entitások állapota jön (`entities.<opció>`). Mostantól a csempe a `create()`-ben tölti be az opciókat, az `on_state` csak az állapotokat frissíti.
+- Javítás: A teljes képernyős kártya (`CardContext`) nem kap saját opciókat. A csempe ezért a létrehozáskor elteszi az opcióit a pluginban (JSON, csempeindexenként, legfeljebb 8 csempe), és a kártya onnan olvassa vissza. A kapcsolás, a megerősítés és a riasztáslista az entitásazonosítókat már nem az állapotadatokból veszi (ott nincsenek), hanem a csempe opcióiból.
+
 ## 0.3.0
 - Állapot: fejlesztői változat (#6); valódi Tessera kijelzőn még nem próbálták, a valós kijelzős próba (#6 utolsó pontja) nyitott. A CI csak a fordítást, a hivatalos plugin-ellenőrzőt és az egységteszteket futtatja.
 - Új: **#6, szimbólumrajzok:** a 19 kategória (és a `cu`/ismeretlen) saját rajzot kap vonalakból, keretes téglalapokból, körökből és félívekből, a `rot` szerint elforgatva, témaszerepben (`theme::INK`, a kitöltés továbbra is az állapot tónusa). A rajzot a szimbólum saját blokkjának rajz-visszahívása (`LV_EVENT_DRAW_MAIN_END`) készíti állandó táblákból, így egy rajz nem kerül külön LVGL objektumba. A rövidítéses feliratok („BO”, „P”, „RAD”…) és a `sym_*` fordítások megszűntek. Hiba és ismeretlen állapot: halványított rajz és „!”/„?” jel (nem csak szín).
