@@ -30,7 +30,7 @@ jobs:
       - name: Validate YAML and JSON syntax
         run: |
           python3 -m pip install pyyaml
-          python3 -c "import json, yaml; yaml.safe_load(open('tessera-plugin.yaml')); yaml.safe_load(open('plugin.yaml')); yaml.safe_load(open('preview.yaml')); json.load(open('translations/en.json')); json.load(open('translations/hu.json')); json.load(open('tests/fixtures/tessera-v2-vectors.json')); print('YAML/JSON OK')"
+          python3 -c "import json, yaml; yaml.safe_load(open('tessera-plugin.yaml')); yaml.safe_load(open('plugin.yaml')); yaml.safe_load(open('preview.yaml')); json.load(open('translations/en.json')); json.load(open('translations/hu.json')); json.load(open('tests/fixtures/tessera-v2-vectors.json')); json.load(open('tests/fixtures/tessera-v3-vectors.json')); print('YAML/JSON OK')"
 
   # The official Tessera plugin check (tessera-plugins tools/check.py): the app's own manifest check
   # (plugin_manifest.py), the translations, README ("## Set up"), CHANGELOG ("## <version>"), plugin.yaml and the code

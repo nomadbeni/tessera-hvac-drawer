@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0
+- Állapot: fejlesztői változat. A 0.3.1 egy valódi kijelzőn már rajzolt; ez a változat az ott látott megjelenési hibákat javítja, a kijelzős próbája még hátravan.
+- Új: **`hvac-tessera-v3` séma** (a HVAC Drawer kártya következő kiadásától exportálja). A szimbólumrekord a forgatás után a rajz szerinti méretet is hordozza (`S<kind><xy><rot><w><h>…`), az entitásindex `0`–`h`. A `v2` séma továbbra is olvasható (egyforma, névleges szimbólumméret, `e1`–`e12`).
+- Új: **Szimbólumonkénti méret:** a szimbólum a rajz szerinti méretben jelenik meg, így a csövek a széléhez érnek. A túl kicsi szimbólum arányosan nagyobb lesz (érinthetőnél legalább 7 mm, kártyán 8 mm; egyébként 4 mm, kártyán 5 mm), az érintésvizsgálat ugyanezt a dobozt használja. A csak vonalakból és téglalapokból álló rajzok (tartály, kazán, radiátor…) a dobozt tengelyenként kitöltik, a kört vagy ívet tartalmazók (szivattyú, ventilátor, mérő…) arányosak maradnak.
+- Javítás: **Kontraszt:** a szimbólum doboza eddig az állapot tónusával telt ki (pl. bekapcsolt `binary_sensor` → világos „jó” tónus), és elnyelte a mindig `INK` színű rajzot. Mostantól a doboz semleges (`KEY`), a rajz és a szelepállás-sáv az állapot tónusát kapja, és működés, fűtés, hűtés és hiba közben 2 px-es keret is jelzi az állapotot, így nem csak a szín mutatja.
+- Új: **18 entitás:** `e13`–`e18` opció (összesen 21 opció a 24-ből), HU/EN felirattal; a harang legfeljebb 18 entitást fog össze.
+- Változás: `memory` 13 312 B helyett 14 336 B (becslés 13 798 B: 6 entitásállapot és a szimbólumméret).
+- Új: Egységtesztek a v3 nyelvtanra, a szimbólumdobozra, az érintésvizsgálatra és a rajzok arányára; a közös v3 vektorok mellett a befagyasztott v2 vektorok is futnak.
+
 ## 0.3.1
 - Állapot: fejlesztői változat; valódi Tessera kijelzőn még nem próbálták.
 - Javítás: **A csempe mindig az „Illessz be HVAC sémát” üzenetet mutatta**, akkor is, ha a `schema` lista ki volt töltve. A plugin az opciókat (`schema`, `animate`, `confirm`, `e1`–`e12`) az `on_state` adataiban (`data["options"]`) kereste, de a Tessera ezeket csak a `Tile::create()` kapja meg (`TileContext.options`, a létrehozás után már nem érhetők el). Az `on_state` adataiban csak az entitások állapota jön (`entities.<opció>`). Mostantól a csempe a `create()`-ben tölti be az opciókat, az `on_state` csak az állapotokat frissíti.
