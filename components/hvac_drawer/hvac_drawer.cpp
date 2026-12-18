@@ -138,19 +138,22 @@ class SchematicView {
     }
   }
 
-  void update(JsonObjectConst data) {
-    JsonObjectConst opts = data["options"];
+  // The tile's options (schema, animate, confirm, e1..e12): Tessera gives them to Tile::create() only
+  // (TileContext.options), never in on_state's data, and a card gets none of its own (HvacDrawerPlugin::options_of).
+  void set_options(JsonObjectConst opts) {
     load_schema(opts["schema"]);
     animate_ = opts["animate"] | false;
     confirm_ = opts["confirm"] | false;
-
-    JsonObjectConst entities = data["entities"];
     for (int i = 0; i < MAX_ENTITIES; ++i) {
-      EntityState &st = states_[i];
-      copy_str(st.entity_id, sizeof(st.entity_id), opts[SLOT_KEYS[i]] | "");
-      JsonObjectConst e = entities[SLOT_KEYS[i]];
-      read_entity(e, st);
+      copy_str(states_[i].entity_id, sizeof(states_[i].entity_id), opts[SLOT_KEYS[i]] | "");
     }
+    paint_states();
+  }
+
+  // The tile's data (on_state): the chosen entities under entities.<option id>, each {state, name, attributes}.
+  void update(JsonObjectConst data) {
+    JsonObjectConst entities = data["entities"];
+    for (int i = 0; i < MAX_ENTITIES; ++i) read_entity(entities[SLOT_KEYS[i]], states_[i]);
     paint_states();
   }
 
@@ -574,10 +577,11 @@ static_assert(sizeof(SchematicView) <= static_cast<size_t>(view_member_bytes()),
               "SchematicView outgrew view_member_bytes(): raise the estimate and the manifest's memory");
 #endif
 
-// The name of an entity slot as the tile's data has it (`entities.<slot>.name`), else its entity id.
-void entity_name(JsonObjectConst data, int slot, char *out, size_t out_sz) {
+// The name of an entity slot as the tile's data has it (`entities.<slot>.name`), else `entity_id` (the tile's option:
+// the data carries no options).
+void entity_name(JsonObjectConst data, int slot, const char *entity_id, char *out, size_t out_sz) {
   const char *name = data["entities"][SLOT_KEYS[slot]]["name"] | "";
-  if (!name[0]) name = data["options"][SLOT_KEYS[slot]] | "";
+  if (!name[0]) name = entity_id;
   copy_str(out, out_sz, name);
 }
 
@@ -631,7 +635,7 @@ class ConfirmPopup : public tessera::Popup {
 
   void on_state(JsonObjectConst data) override {
     char name[64];
-    entity_name(data, slot_, name, sizeof(name));
+    entity_name(data, slot_, entity_id_, name, sizeof(name));
     if (name[0]) set_question(name);
   }
 
@@ -661,11 +665,18 @@ class ConfirmPopup : public tessera::Popup {
   PopupKey yes_;
 };
 
+// The entity ids of a bell's slots, by slot (only the bell's are filled).
+struct BellIds {
+  char id[MAX_ENTITIES][64] = {};
+};
+
 // The alarms of a bell (issue #6): a title ("All normal", "1 alarm", "{n} alarms") and a line per alarming entity with
 // its name and state, kept current from the tile's data (Popup::on_state). A tap on it closes it.
 class AlarmPopup : public tessera::Popup {
  public:
-  AlarmPopup(const tessera::Plugin *plugin, const BellRec &bell) : plugin_(plugin), bell_(bell) {}
+  // `ids`: the entity ids of the bell's slots (the tile's options; its data carries none), copied when tapped.
+  AlarmPopup(const tessera::Plugin *plugin, const BellRec &bell, const BellIds &ids)
+      : plugin_(plugin), bell_(bell), ids_(ids) {}
 
   void open(const tessera::PopupContext &c) override {
     int lh = tessera::ui::line_height(tessera::Font::BODY);
@@ -689,7 +700,7 @@ class AlarmPopup : public tessera::Popup {
     for (int k = 0; k < bell_.count; ++k) {
       int8_t idx = bell_.entity_idxs[k];
       if (idx < 0 || idx >= MAX_ENTITIES) continue;
-      copy_str(states[idx].entity_id, sizeof(states[idx].entity_id), data["options"][SLOT_KEYS[idx]] | "");
+      copy_str(states[idx].entity_id, sizeof(states[idx].entity_id), ids_.id[idx]);
       SchematicView::read_entity(data["entities"][SLOT_KEYS[idx]], states[idx]);
     }
     int8_t slots[MAX_BELL_ENTITIES];
@@ -701,7 +712,7 @@ class AlarmPopup : public tessera::Popup {
         continue;
       }
       char name[64];
-      entity_name(data, slots[i], name, sizeof(name));
+      entity_name(data, slots[i], ids_.id[slots[i]], name, sizeof(name));
       const EntityState &st = states[slots[i]];
       std::string line = name;
       line += ": ";
@@ -723,6 +734,7 @@ class AlarmPopup : public tessera::Popup {
 
   const tessera::Plugin *plugin_;
   BellRec bell_;
+  BellIds ids_;
   lv_obj_t *title_ = nullptr;
   lv_obj_t *lines_[MAX_BELL_ENTITIES] = {};
 };
@@ -731,6 +743,8 @@ class AlarmPopup : public tessera::Popup {
 bool act_on_hit(const tessera::Plugin *plugin, const SchematicView &view, const TapHit &h) {
   if (h.symbol >= 0) {
     int slot = view.doc().symbols[h.symbol].entity_idx;
+    // hit() gives a symbol only with a bound slot; kept here too, so this function is safe on its own.
+    if (slot < 0 || slot >= MAX_ENTITIES || !view.states()[slot].entity_id[0]) return false;
     const char *eid = view.states()[slot].entity_id;
     if (view.confirm()) {
       tessera::show_popup(plugin, [plugin, slot, eid]() { return new ConfirmPopup(plugin, slot, eid); });
@@ -741,7 +755,13 @@ bool act_on_hit(const tessera::Plugin *plugin, const SchematicView &view, const 
   }
   if (h.bell >= 0) {
     BellRec bell = view.doc().bells[h.bell];
-    tessera::show_popup(plugin, [plugin, bell]() { return new AlarmPopup(plugin, bell); }, tessera::PopupWidth::WIDE);
+    BellIds ids;
+    for (int k = 0; k < bell.count; ++k) {
+      int8_t idx = bell.entity_idxs[k];
+      if (idx >= 0 && idx < MAX_ENTITIES) copy_str(ids.id[idx], sizeof(ids.id[idx]), view.states()[idx].entity_id);
+    }
+    tessera::show_popup(plugin, [plugin, bell, ids]() { return new AlarmPopup(plugin, bell, ids); },
+                        tessera::PopupWidth::WIDE);
     return true;
   }
   return false;
@@ -755,7 +775,12 @@ class HvacTile : public tessera::Tile {
     tile_index_ = c.tile;
     copy_str(entity_, sizeof(entity_), c.entity);
     view_.init(c.parent, c.width, c.height, plugin_, false);
+    // The options come here only (gone after create()): kept for the card, which gets none.
+    plugin_->keep_options(this, c.tile, c.options);
+    view_.set_options(c.options);
   }
+
+  ~HvacTile() override { plugin_->forget_options(this); }
 
   void on_state(JsonObjectConst data) override { view_.update(data); }
   void on_tick(uint32_t) override { view_.tick(); }
@@ -785,6 +810,13 @@ class HvacCard : public tessera::Card {
   void open(const tessera::CardContext &c) override {
     split_ = card_split(c.width, c.height, tessera::ui::mm(40));
     view_.init(c.parent, split_.map_w, split_.map_h, plugin_, true);
+    {
+      // The card gets no options (CardContext): the tile it was opened from kept them (keep_options).
+      JsonDocument opts;
+      // None kept (or unreadable): an empty schema, so the card says "paste a schema" rather than drawing nothing.
+      if (!plugin_->options_of(c.tile, opts)) opts.to<JsonObject>();
+      view_.set_options(opts.as<JsonObjectConst>());
+    }
     row_h_ = tessera::ui::mm(10);
     int sw_w = tessera::ui::mm(14);
     int sw_h = tessera::ui::mm(8);
@@ -816,7 +848,9 @@ class HvacCard : public tessera::Card {
 
   void on_state(JsonObjectConst data) override {
     view_.update(data);
-    for (int i = 0; i < MAX_ENTITIES; ++i) entity_name(data, i, names_[i], sizeof(names_[i]));
+    for (int i = 0; i < MAX_ENTITIES; ++i) {
+      entity_name(data, i, view_.states()[i].entity_id, names_[i], sizeof(names_[i]));
+    }
     paint_rows();
   }
 
@@ -899,6 +933,38 @@ class HvacCard : public tessera::Card {
 };
 
 }  // namespace
+
+void HvacDrawerPlugin::keep_options(const void *owner, int tile, JsonObjectConst options) {
+  forget_options(owner);
+  if (tile < 0) return;
+  if (measureJson(options) > MAX_OPTIONS_JSON) return;  // more than Tessera ever sends: keep nothing, the card shows empty
+  std::string json;
+  serializeJson(options, json);
+  Kept k;
+  k.owner = owner;
+  k.tile = tile;
+  k.json = tessera::Text(json.data(), json.size());
+  kept_.push_back(std::move(k));
+}
+
+void HvacDrawerPlugin::forget_options(const void *owner) {
+  for (size_t i = 0; i < kept_.size();) {
+    if (kept_[i].owner == owner) kept_.erase(kept_.begin() + static_cast<long>(i));
+    else ++i;
+  }
+}
+
+bool HvacDrawerPlugin::options_of(int tile, JsonDocument &out) {
+  if (tile < 0) return false;
+  // The newest of that index: a tile made anew for the same place may come before the old one is deleted.
+  for (size_t i = kept_.size(); i-- > 0;) {
+    if (kept_[i].tile != tile) continue;
+    if (!deserializeJson(out, kept_[i].json.data(), kept_[i].json.size())) return true;
+    kept_.erase(kept_.begin() + static_cast<long>(i));  // unreadable: dropped, not read again
+    return false;
+  }
+  return false;
+}
 
 void HvacDrawerPlugin::setup() {
   add_tile("schematic", [this]() { return new HvacTile(this); });
