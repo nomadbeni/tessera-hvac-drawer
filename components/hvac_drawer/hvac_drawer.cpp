@@ -9,7 +9,7 @@ namespace hvac_drawer {
 namespace {
 
 constexpr const char *SLOT_KEYS[MAX_ENTITIES] = {
-    "e1", "e2", "e3", "e4", "e5", "e6", "e7", "e8", "e9", "e10", "e11", "e12",
+    "e1", "e2", "e3", "e4", "e5", "e6", "e7", "e8", "e9", "e10", "e11", "e12", "e13", "e14", "e15", "e16", "e17", "e18",
 };
 
 tessera::Tone to_tone(MediumTone tone) {
@@ -138,7 +138,7 @@ class SchematicView {
     }
   }
 
-  // The tile's options (schema, animate, confirm, e1..e12): Tessera gives them to Tile::create() only
+  // The tile's options (schema, animate, confirm, e1..e18): Tessera gives them to Tile::create() only
   // (TileContext.options), never in on_state's data, and a card gets none of its own (HvacDrawerPlugin::options_of).
   void set_options(JsonObjectConst opts) {
     load_schema(opts["schema"]);
@@ -173,7 +173,7 @@ class SchematicView {
   TapHit hit(int tap_x, int tap_y) const {
     TapHit h;
     if (!doc_.valid) return h;
-    int idx = hit_test_symbol(doc_, vp_, tap_x, tap_y, sym_sz_, tessera::ui::mm(2));
+    int idx = hit_test_symbol(doc_, vp_, tap_x, tap_y, sym_sz_, tessera::ui::mm(2), tap_min_);
     if (idx >= 0) {
       const SymbolRec &s = doc_.symbols[idx];
       if (s.entity_idx >= 0 && s.entity_idx < MAX_ENTITIES && states_[s.entity_idx].entity_id[0]) h.symbol = idx;
@@ -282,13 +282,16 @@ class SchematicView {
     }
 
     // 2. Symbols
-    // Symbol size follows the drawing scale, never below a touch-friendly minimum
-    // (a part that takes taps is at least ui::mm(7) across).
+    // A v3 symbol has its own size from the schema, so the pipes meet its edge; a v2 one the nominal size, which
+    // follows the drawing scale. Either never goes below a touch-friendly minimum when it takes taps (a part that takes
+    // taps is at least ui::mm(7) across), nor below a readable one otherwise (symbol_box_px()).
     int sym_min = card_mode_ ? tessera::ui::mm(8) : tessera::ui::mm(7);
     int sym_max = card_mode_ ? tessera::ui::mm(14) : tessera::ui::mm(10);
     int sym_sz = symbol_size_px(vp_, sym_min, sym_max);
     if (sym_sz < 20) sym_sz = 20;
     sym_sz_ = sym_sz;
+    tap_min_ = sym_min;
+    int look_min = card_mode_ ? tessera::ui::mm(5) : tessera::ui::mm(4);
     for (int i = 0; i < MAX_SYMBOLS; ++i) {
       lv_obj_t *box = sym_box_[i];
       if (i >= doc_.symbol_count) {
@@ -298,13 +301,14 @@ class SchematicView {
       const SymbolRec &s = doc_.symbols[i];
       int sx = map_x(vp_, s.x);
       int sy = map_y(vp_, s.y);
+      bool tappable = s.act == 't' && s.entity_idx >= 0;
       int box_w = sym_sz;
       int box_h = sym_sz;
-      symbol_box_dimensions(s.rot, sym_sz, box_w, box_h);
+      symbol_box_px(s, vp_.dw, vp_.dh, sym_sz, tappable ? tap_min_ : look_min, box_w, box_h);
       lv_obj_set_size(box, box_w, box_h);
       lv_obj_set_pos(box, sx - box_w / 2, sy - box_h / 2);
       // Only an interactive symbol lights as a key; a tap elsewhere falls through to the tile (opens the card).
-      if (s.act == 't' && s.entity_idx >= 0) lv_obj_add_flag(box, LV_OBJ_FLAG_CLICKABLE);
+      if (tappable) lv_obj_add_flag(box, LV_OBJ_FLAG_CLICKABLE);
       else lv_obj_remove_flag(box, LV_OBJ_FLAG_CLICKABLE);
       show(box, true);
     }
@@ -374,8 +378,16 @@ class SchematicView {
     }
     paint_pipes();
     for (int i = 0; i < doc_.symbol_count; ++i) {
+      // The block stays on the neutral key fill, so its drawing always has contrast (a toned fill swallowed the ink);
+      // the state tones the drawing and a frame, and a frame shows only while the symbol is active (running, heating,
+      // cooling), so the state is told by shape as well as by colour. Fault and unknown also get a mark (draw_part()).
       Look lk = evaluate_symbol_look(doc_.symbols[i], states_);
-      tessera::ui::set_fill(sym_box_[i], look_tone(lk), theme::KEY);
+      tessera::ui::set_fill(sym_box_[i], tessera::Tone::NORMAL, theme::KEY);
+      bool active = lk == Look::RUNNING || lk == Look::HEATING || lk == Look::COOLING;
+      bool framed = active || lk == Look::FAULT;
+      lv_obj_set_style_border_color(sym_box_[i], tessera::ui::tone_color(look_tone(lk), theme::INK), 0);
+      lv_obj_set_style_border_opa(sym_box_[i], LV_OPA_COVER, 0);
+      lv_obj_set_style_border_width(sym_box_[i], framed ? tessera::ui::px(2) : 0, 0);
       lv_obj_invalidate(sym_box_[i]);  // its drawing (marks, position) follows the states
     }
     for (int i = 0; i < doc_.label_count; ++i) {
@@ -411,13 +423,15 @@ class SchematicView {
       if (sym_box_[i] != obj) continue;
       const SymbolRec &s = doc_.symbols[i];
       Look lk = evaluate_symbol_look(s, states_);
-      // A fault or an unknown state is told by a mark as well as by the fill, so not by colour alone.
+      // The drawing takes the state's tone on the neutral key fill (paint_states()); a fault or an unknown state is
+      // told by a mark as well, so not by colour alone.
+      lv_color_t tone = tessera::ui::tone_color(look_tone(lk), theme::INK);
       bool marked = lk == Look::FAULT || lk == Look::UNAVAILABLE;
-      draw_glyph(layer, a, symbol_glyph(s.kind), s.rot, ink, marked ? LV_OPA_40 : LV_OPA_COVER);
+      draw_glyph(layer, a, symbol_glyph(s.kind), s.rot, tone, marked ? LV_OPA_40 : LV_OPA_COVER);
       if (marked) draw_text(layer, a, lk == Look::FAULT ? "!" : "?", ink);
       if (!marked && symbol_has_position(s.kind) && s.entity_idx >= 0 && s.entity_idx < MAX_ENTITIES) {
         int pos = entity_position(states_[s.entity_idx]);
-        if (pos >= 0) draw_position(layer, a, pos, ink);
+        if (pos >= 0) draw_position(layer, a, pos, tone);
       }
       return;
     }
@@ -438,6 +452,10 @@ class SchematicView {
     int cy = a.y1 + h / 2;
     int stroke = side / 16;
     if (stroke < 1) stroke = 1;
+    // Lines and rectangles: per axis (sx along x, sy along y) unless the glyph has a round part (glyph_keeps_aspect()).
+    bool keep = glyph_keeps_aspect(g);
+    int sx = keep ? side : w;
+    int sy = keep ? side : h;
     for (int k = 0; k < g.count; ++k) {
       const GlyphPrim &p = g.prims[k];
       int x1, y1, x2, y2;
@@ -451,10 +469,10 @@ class SchematicView {
         d.width = stroke;
         d.round_start = 1;
         d.round_end = 1;
-        d.p1.x = cx + glyph_scale_px(x1, side);
-        d.p1.y = cy + glyph_scale_px(y1, side);
-        d.p2.x = cx + glyph_scale_px(x2, side);
-        d.p2.y = cy + glyph_scale_px(y2, side);
+        d.p1.x = cx + glyph_scale_px(x1, sx);
+        d.p1.y = cy + glyph_scale_px(y1, sy);
+        d.p2.x = cx + glyph_scale_px(x2, sx);
+        d.p2.y = cy + glyph_scale_px(y2, sy);
         lv_draw_line(layer, &d);
       } else if (p.op == GlyphOp::RECT) {
         lv_draw_rect_dsc_t d;
@@ -465,10 +483,10 @@ class SchematicView {
         d.border_width = stroke;
         d.radius = stroke;
         lv_area_t r;
-        r.x1 = cx + glyph_scale_px(x1 < x2 ? x1 : x2, side);
-        r.x2 = cx + glyph_scale_px(x1 < x2 ? x2 : x1, side);
-        r.y1 = cy + glyph_scale_px(y1 < y2 ? y1 : y2, side);
-        r.y2 = cy + glyph_scale_px(y1 < y2 ? y2 : y1, side);
+        r.x1 = cx + glyph_scale_px(x1 < x2 ? x1 : x2, sx);
+        r.x2 = cx + glyph_scale_px(x1 < x2 ? x2 : x1, sx);
+        r.y1 = cy + glyph_scale_px(y1 < y2 ? y1 : y2, sy);
+        r.y2 = cy + glyph_scale_px(y1 < y2 ? y2 : y1, sy);
         lv_draw_rect(layer, &d, &r);
       } else {
         // CIRCLE and ARC: the centre turns with the symbol; an arc's start turns by rot quarter turns.
@@ -553,6 +571,7 @@ class SchematicView {
   int pipe_w_ = 3;
   int bell_sz_ = 20;
   int sym_sz_ = 20;
+  int tap_min_ = 20;  // the smallest side of a tappable symbol's box, the same in layout() and hit()
   uint32_t schema_hash_ = 0;
   int schema_count_ = 0;
   Viewport vp_;

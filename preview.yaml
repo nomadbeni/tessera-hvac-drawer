@@ -3,9 +3,9 @@ tiles:
     name: Boiler Circuit
     sizes: [3x2, 4x3]
     options:
-      # hvac-tessera-v2 text list (export vector "minimal_1to1" of ha-hvac-drawer).
+      # hvac-tessera-v3 text list (export vector "minimal_1to1" of ha-hvac-drawer).
       schema:
-        - "v2;r=100;Ps0000zz00;Spu10201,0,t;L2s5k2,1,°C;Bzzzz1,u"
+        - "v3;r=100;Ps0000zz00;Spu102011414,0,t;L2s5k2,1,°C;Bzzzz1,u"
       e1: switch.kazan_kor1_szivattyu
       e2: binary_sensor.kazan_hiba
       e3: sensor.puffer_felso_homerseklet

@@ -1,7 +1,7 @@
 #pragma once
 
-// Pure C++17 parser and state evaluator for the hvac-tessera-v2 compact schematic wire
-// format (spec: ha-hvac-drawer docs/TESSERA.md, section 4; reference parser:
+// Pure C++17 parser and state evaluator for the hvac-tessera-v3 compact schematic wire
+// format, and the legacy v2 (spec: ha-hvac-drawer docs/TESSERA.md, sections 4 and 7; reference parser:
 // edParseTessera() in ha-hvac-drawer src/editor/tessera.js). Zero ESPHome or LVGL
 // dependency, fixed-capacity structures suitable for ESP32 without heap fragmentation.
 //
@@ -21,13 +21,14 @@ namespace hvac_drawer {
 // Capacities of the wire format (docs/TESSERA.md 4.3, the card's exporter keeps to them). Every LVGL object of the
 // view is made up front for them (Tessera rule 7), so they also set the tile's `memory` price (rule 8,
 // estimated_view_bytes() below).
-static constexpr int MAX_ENTITIES = 12;
+static constexpr int MAX_ENTITIES = 18;
+static constexpr int V2_MAX_ENTITIES = 12;  // the legacy v2 carries e1..e12 (index "0"-"b")
 static constexpr int MAX_PIPES = 24;
 static constexpr int MAX_PIPE_PTS = 8;
 static constexpr int MAX_SYMBOLS = 24;
 static constexpr int MAX_LABELS = 16;
 static constexpr int MAX_BELLS = 6;
-static constexpr int MAX_BELL_ENTITIES = 12;
+static constexpr int MAX_BELL_ENTITIES = 18;
 
 // Wire format limits (docs/TESSERA.md 4.1-4.4).
 static constexpr int CHUNK_CHARS = 64;                             // code points per list item
@@ -128,6 +129,10 @@ struct SymbolRec {
   uint16_t x = 0;
   uint16_t y = 0;
   uint8_t rot = 0;
+  // v3: the symbol's on-canvas size after rotation, normalized per axis like x and y (1..COORD_MAX); 0 in a v2 schema,
+  // which is drawn at the nominal size (symbol_box_px()).
+  uint16_t w = 0;
+  uint16_t h = 0;
   int8_t entity_idx = -1;
   char act = 'n';
   int8_t alarm_idx = -1;
@@ -152,6 +157,7 @@ struct BellRec {
 
 struct SchemaDoc {
   bool valid = false;
+  uint8_t version = 0;  // 2 or 3 once parsed
   ParseError error = ParseError::EMPTY;
   uint16_t ratio = 100;  // drawing width * 100 / height
   PipeRec pipes[MAX_PIPES];
@@ -192,11 +198,12 @@ inline int c36_digit(char c) {
   return -1;
 }
 
-// Entity index digit ("0"-"9", "a", "b") -> 0..11, otherwise -1.
-inline int idx_digit(char c) {
-  if (c >= '0' && c <= '9') return c - '0';
-  if (c == 'a' || c == 'b') return 10 + (c - 'a');
-  return -1;
+// Entity index digit -> 0..n-1, otherwise -1: v3 "0"-"9", "a"-"h" (n = 18), v2 "0"-"9", "a", "b" (n = 12).
+inline int idx_digit(char c, int n = MAX_ENTITIES) {
+  int v = -1;
+  if (c >= '0' && c <= '9') v = c - '0';
+  else if (c >= 'a' && c <= 'z') v = 10 + (c - 'a');
+  return v >= 0 && v < n ? v : -1;
 }
 
 // Four base-36 characters "xxyy" -> x, y (0..1295).
@@ -227,14 +234,14 @@ inline int split_fields(const char *s, size_t len, char sep, const char *ptrs[],
   return count;
 }
 
-// Optional single-character index field: "" -> -1 (ok), valid digit -> 0..11, else false.
-inline bool parse_opt_idx(const char *s, size_t len, int8_t &out) {
+// Optional single-character index field: "" -> -1 (ok), valid digit -> 0..n-1, else false.
+inline bool parse_opt_idx(const char *s, size_t len, int8_t &out, int n) {
   if (len == 0) {
     out = -1;
     return true;
   }
   if (len != 1) return false;
-  int v = idx_digit(s[0]);
+  int v = idx_digit(s[0], n);
   if (v < 0) return false;
   out = static_cast<int8_t>(v);
   return true;
@@ -290,8 +297,8 @@ inline bool parse_ratio(const char *r, size_t rl, uint16_t &out) {
   return true;
 }
 
-// P<med><xxyy>{2..8}[,<idx>]
-inline ParseError parse_pipe_rec(const char *r, size_t rl, PipeRec &p) {
+// P<med><xxyy>{2..8}[,<idx>]; n = the version's entity count (MAX_ENTITIES, V2_MAX_ENTITIES).
+inline ParseError parse_pipe_rec(const char *r, size_t rl, PipeRec &p, int n_idx = MAX_ENTITIES) {
   if (rl < 2 || r[1] < 'a' || r[1] > 'z') return ParseError::BAD_PIPE;
   size_t comma = rl;
   for (size_t i = 2; i < rl; ++i) {
@@ -308,8 +315,8 @@ inline ParseError parse_pipe_rec(const char *r, size_t rl, PipeRec &p) {
   int8_t flow = -1;
   if (comma < rl) {
     // Exactly one index character after the comma (a second comma fails here too).
-    if (rl - comma != 2 || idx_digit(r[comma + 1]) < 0) return ParseError::BAD_PIPE;
-    flow = static_cast<int8_t>(idx_digit(r[comma + 1]));
+    if (rl - comma != 2 || idx_digit(r[comma + 1], n_idx) < 0) return ParseError::BAD_PIPE;
+    flow = static_cast<int8_t>(idx_digit(r[comma + 1], n_idx));
   }
   size_t n = pts_len / 4;
   if (n < 2 || n > static_cast<size_t>(MAX_PIPE_PTS)) return ParseError::BAD_PIPE_PTS;
@@ -323,28 +330,32 @@ inline ParseError parse_pipe_rec(const char *r, size_t rl, PipeRec &p) {
   return ParseError::OK;
 }
 
-// S<kind><xxyy><rot>[,[eIdx][,[act][,[alarmIdx][,[u]]]]]
-inline ParseError parse_symbol_rec(const char *r, size_t rl, SymbolRec &s) {
-  if (rl < 8) return ParseError::BAD_SYMBOL;
+// v3: S<kind><xxyy><rot><wwhh>[,[eIdx][,[act][,[alarmIdx][,[u]]]]]; v2 (sized = false): no <wwhh>.
+inline ParseError parse_symbol_rec(const char *r, size_t rl, SymbolRec &s, bool sized = true,
+                                   int n_idx = MAX_ENTITIES) {
+  const size_t head = sized ? 12 : 8;
+  if (rl < head) return ParseError::BAD_SYMBOL;
   bool kind_ok = (c36_digit(r[1]) >= 0) && (c36_digit(r[2]) >= 0);
   uint16_t x = 0, y = 0;
   if (!kind_ok || !parse_xy(r + 3, x, y) || r[7] < '0' || r[7] > '3') return ParseError::BAD_SYMBOL;
+  uint16_t w = 0, h = 0;
+  if (sized && (!parse_xy(r + 8, w, h) || w == 0 || h == 0)) return ParseError::BAD_SYMBOL;
   int8_t e_idx = -1;
   char act = 'n';
   int8_t a_idx = -1;
   bool unavail = false;
-  if (rl > 8) {
-    if (r[8] != ',') return ParseError::BAD_SYMBOL;
+  if (rl > head) {
+    if (r[head] != ',') return ParseError::BAD_SYMBOL;
     const char *f[4];
     size_t fl[4];
-    int n = split_fields(r + 9, rl - 9, ',', f, fl, 4);
+    int n = split_fields(r + head + 1, rl - head - 1, ',', f, fl, 4);
     if (n < 1) return ParseError::BAD_SYMBOL;
-    if (!parse_opt_idx(f[0], fl[0], e_idx)) return ParseError::BAD_SYMBOL;
+    if (!parse_opt_idx(f[0], fl[0], e_idx, n_idx)) return ParseError::BAD_SYMBOL;
     if (n >= 2 && fl[1] > 0) {
       if (fl[1] != 1 || (f[1][0] != 't' && f[1][0] != 'n')) return ParseError::BAD_SYMBOL;
       act = f[1][0];
     }
-    if (n >= 3 && !parse_opt_idx(f[2], fl[2], a_idx)) return ParseError::BAD_SYMBOL;
+    if (n >= 3 && !parse_opt_idx(f[2], fl[2], a_idx, n_idx)) return ParseError::BAD_SYMBOL;
     if (n >= 4 && fl[3] > 0) {
       if (fl[3] != 1 || f[3][0] != 'u') return ParseError::BAD_SYMBOL;
       unavail = true;
@@ -359,6 +370,8 @@ inline ParseError parse_symbol_rec(const char *r, size_t rl, SymbolRec &s) {
   s.x = x;
   s.y = y;
   s.rot = static_cast<uint8_t>(r[7] - '0');
+  s.w = w;
+  s.h = h;
   s.entity_idx = e_idx;
   s.act = act;
   s.alarm_idx = a_idx;
@@ -367,10 +380,10 @@ inline ParseError parse_symbol_rec(const char *r, size_t rl, SymbolRec &s) {
 }
 
 // L<xxyy><eIdx>[,[prec][,unit]]
-inline ParseError parse_label_rec(const char *r, size_t rl, LabelRec &l) {
+inline ParseError parse_label_rec(const char *r, size_t rl, LabelRec &l, int n_idx = MAX_ENTITIES) {
   if (rl < 6) return ParseError::BAD_LABEL;
   uint16_t x = 0, y = 0;
-  if (!parse_xy(r + 1, x, y) || idx_digit(r[5]) < 0) return ParseError::BAD_LABEL;
+  if (!parse_xy(r + 1, x, y) || idx_digit(r[5], n_idx) < 0) return ParseError::BAD_LABEL;
   int8_t prec = -1;
   const char *unit = "";
   size_t unit_len = 0;
@@ -396,15 +409,15 @@ inline ParseError parse_label_rec(const char *r, size_t rl, LabelRec &l) {
   l = LabelRec{};
   l.x = x;
   l.y = y;
-  l.entity_idx = static_cast<int8_t>(idx_digit(r[5]));
+  l.entity_idx = static_cast<int8_t>(idx_digit(r[5], n_idx));
   l.prec = prec;
   std::memcpy(l.unit, unit, unit_len);
   l.unit[unit_len] = '\0';
   return ParseError::OK;
 }
 
-// B<xxyy><idx>{1..12}[,u]
-inline ParseError parse_bell_rec(const char *r, size_t rl, BellRec &b) {
+// B<xxyy><idx>{1..n}[,u]: v3 n = 18, v2 n = 12.
+inline ParseError parse_bell_rec(const char *r, size_t rl, BellRec &b, int n_idx = MAX_ENTITIES) {
   if (rl < 6) return ParseError::BAD_BELL;
   uint16_t x = 0, y = 0;
   if (!parse_xy(r + 1, x, y)) return ParseError::BAD_BELL;
@@ -412,8 +425,8 @@ inline ParseError parse_bell_rec(const char *r, size_t rl, BellRec &b) {
   int8_t idxs[MAX_BELL_ENTITIES] = {};
   int count = 0;
   while (i < rl && r[i] != ',') {
-    int v = idx_digit(r[i]);
-    if (v < 0 || count >= MAX_BELL_ENTITIES) return ParseError::BAD_BELL;
+    int v = idx_digit(r[i], n_idx);
+    if (v < 0 || count >= n_idx || count >= MAX_BELL_ENTITIES) return ParseError::BAD_BELL;
     idxs[count++] = static_cast<int8_t>(v);
     ++i;
   }
@@ -432,8 +445,12 @@ inline ParseError parse_bell_rec(const char *r, size_t rl, BellRec &b) {
   return ParseError::OK;
 }
 
-inline ParseError parse_v2_body(const char *s, size_t len, SchemaDoc &doc) {
+// The body of a v3 (version 3) or v2 (version 2) schema: the same records, but v2 symbols carry no size and its
+// entity indices stop at "b".
+inline ParseError parse_body(const char *s, size_t len, SchemaDoc &doc, int version) {
   if (utf8_char_count(s, len) > static_cast<size_t>(MAX_SCHEMA_CHARS)) return ParseError::TOO_BIG;
+  const bool sized = version >= 3;
+  const int n_idx = version >= 3 ? MAX_ENTITIES : V2_MAX_ENTITIES;
   size_t pos = 0;
   int rec_no = 0;
   while (pos <= len) {
@@ -443,7 +460,7 @@ inline ParseError parse_v2_body(const char *s, size_t len, SchemaDoc &doc) {
     size_t rl = end - pos;
     pos = end + 1;
 
-    if (rec_no == 0) {  // "v2", checked by the caller
+    if (rec_no == 0) {  // "v3" / "v2", checked by the caller
       rec_no = 1;
       continue;
     }
@@ -458,7 +475,7 @@ inline ParseError parse_v2_body(const char *s, size_t len, SchemaDoc &doc) {
     switch (r[0]) {
       case 'P': {
         PipeRec p;
-        err = parse_pipe_rec(r, rl, p);
+        err = parse_pipe_rec(r, rl, p, n_idx);
         if (err != ParseError::OK) return err;
         if (doc.pipe_count >= MAX_PIPES) return ParseError::TOO_MANY_PIPES;
         doc.pipes[doc.pipe_count++] = p;
@@ -466,7 +483,7 @@ inline ParseError parse_v2_body(const char *s, size_t len, SchemaDoc &doc) {
       }
       case 'S': {
         SymbolRec sym;
-        err = parse_symbol_rec(r, rl, sym);
+        err = parse_symbol_rec(r, rl, sym, sized, n_idx);
         if (err != ParseError::OK) return err;
         if (doc.symbol_count >= MAX_SYMBOLS) return ParseError::TOO_MANY_SYMBOLS;
         doc.symbols[doc.symbol_count++] = sym;
@@ -474,7 +491,7 @@ inline ParseError parse_v2_body(const char *s, size_t len, SchemaDoc &doc) {
       }
       case 'L': {
         LabelRec lab;
-        err = parse_label_rec(r, rl, lab);
+        err = parse_label_rec(r, rl, lab, n_idx);
         if (err != ParseError::OK) return err;
         if (doc.label_count >= MAX_LABELS) return ParseError::TOO_MANY_LABELS;
         doc.labels[doc.label_count++] = lab;
@@ -482,7 +499,7 @@ inline ParseError parse_v2_body(const char *s, size_t len, SchemaDoc &doc) {
       }
       case 'B': {
         BellRec bell;
-        err = parse_bell_rec(r, rl, bell);
+        err = parse_bell_rec(r, rl, bell, n_idx);
         if (err != ParseError::OK) return err;
         if (doc.bell_count >= MAX_BELLS) return ParseError::TOO_MANY_BELLS;
         doc.bells[doc.bell_count++] = bell;
@@ -505,7 +522,11 @@ inline ParseError parse_schema(const char *input, SchemaDoc &doc) {
     size_t len = std::strlen(input);
     bool v1 = len >= 2 && input[0] == 'v' && input[1] == '1' && (len == 2 || input[2] == ';');
     bool v2 = len >= 2 && input[0] == 'v' && input[1] == '2' && (len == 2 || input[2] == ';');
-    if (v2) err = parse_v2_body(input, len, doc);
+    bool v3 = len >= 2 && input[0] == 'v' && input[1] == '3' && (len == 2 || input[2] == ';');
+    if (v3 || v2) {
+      err = parse_body(input, len, doc, v3 ? 3 : 2);
+      if (err == ParseError::OK) doc.version = v3 ? 3 : 2;
+    }
     else if (v1) err = ParseError::LEGACY_V1;
     else err = ParseError::BAD_VERSION;
   }
@@ -709,6 +730,34 @@ inline void symbol_box_dimensions(uint8_t rot, int base_sz, int &out_w, int &out
   }
 }
 
+// A symbol's drawn box in pixels. v3: its own size from the schema (w', h' mapped like the coordinates, so the pipes
+// meet its edge), enlarged in proportion while its shorter side is below min_px (a tiny symbol stays readable, a
+// tappable one keeps a touch-sized key; the enlarged block covers the pipe ends under it). v2 (no size): the nominal
+// box of side nominal_px (symbol_box_dimensions()).
+inline void symbol_box_px(const SymbolRec &s, int dw, int dh, int nominal_px, int min_px, int &out_w, int &out_h) {
+  if (s.w == 0 || s.h == 0 || dw <= 0 || dh <= 0) {
+    symbol_box_dimensions(s.rot, nominal_px, out_w, out_h);
+    return;
+  }
+  long long w = (static_cast<long long>(s.w) * dw + COORD_MAX / 2) / COORD_MAX;
+  long long h = (static_cast<long long>(s.h) * dh + COORD_MAX / 2) / COORD_MAX;
+  if (w < 1) w = 1;
+  if (h < 1) h = 1;
+  long long shorter = w < h ? w : h;
+  if (min_px > 0 && shorter < min_px) {
+    w = (w * min_px + shorter - 1) / shorter;
+    h = (h * min_px + shorter - 1) / shorter;
+  }
+  // A very elongated size (a hand-made schema) must not grow past the drawing: each side at most the frame's own,
+  // or the minimum where the frame is smaller still.
+  long long max_w = dw > min_px ? dw : min_px;
+  long long max_h = dh > min_px ? dh : min_px;
+  if (w > max_w) w = max_w;
+  if (h > max_h) h = max_h;
+  out_w = static_cast<int>(w);
+  out_h = static_cast<int>(h);
+}
+
 // How a pipe's medium is drawn (Tessera rule 1: a tone of the theme, never a colour number). The tone alone does not
 // tell media apart (on e-paper every tone prints as ink), so return-type media (return, DHW circulation, extract air)
 // are also drawn dashed, as on a paper HVAC drawing.
@@ -845,6 +894,16 @@ inline int glyph_scale_px(int v, int side_px) {
   return static_cast<int>(t >= 0 ? (t + GLYPH_HALF / 2) / GLYPH_HALF : -((-t + GLYPH_HALF / 2) / GLYPH_HALF));
 }
 
+// A glyph with a circle or an arc keeps its proportions (it is drawn in the box's shorter side); one of only lines and
+// rectangles (a tank, a boiler, a radiator) is stretched to the box on each axis, so a v3 symbol of its own size
+// (symbol_box_px()) fills its box and the pipes meet its outline.
+inline bool glyph_keeps_aspect(Glyph g) {
+  for (int k = 0; k < g.count; ++k) {
+    if (g.prims[k].op == GlyphOp::CIRCLE || g.prims[k].op == GlyphOp::ARC) return true;
+  }
+  return false;
+}
+
 // ---- Valve position (issue #6) --------------------------------------------------------------
 
 // The categories that show a position bar: 2-way and 3-way valves and dampers.
@@ -952,7 +1011,9 @@ inline void fill_name(const char *tmpl, const char *name, char *out, size_t out_
 
 // The text drawn on a bell: nothing while all is well (no "0"), else the count.
 inline const char *bell_count_text(int active) {
-  static const char *const NUMS[] = {"", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"};
+  static const char *const NUMS[] = {"",   "1",  "2",  "3",  "4",  "5",  "6",  "7",  "8",  "9",
+                                     "10", "11", "12", "13", "14", "15", "16", "17", "18"};
+  static_assert(sizeof(NUMS) / sizeof(NUMS[0]) == MAX_BELL_ENTITIES + 1, "a count text for every bell entity");
   if (active <= 0) return "";
   if (active > MAX_BELL_ENTITIES) active = MAX_BELL_ENTITIES;
   return NUMS[active];
@@ -1082,14 +1143,14 @@ inline constexpr int view_lvgl_bytes() {
 }
 
 // What the view keeps besides its objects: the parsed schema, the entity states, the pipes' points, a pointer per
-// object and 72 B for its numbers and flags. The schema's 1280 B join buffer is not kept: it lives only while parsing. The pure
+// object and 80 B for its numbers and flags. The schema's 1280 B join buffer is not kept: it lives only while parsing. The pure
 // structs have no pointers, so their sizeof is the same on the host and the chip; the view's own sizeof on the chip is
 // held to this figure by a static_assert in hvac_drawer.cpp.
 inline constexpr int view_object_count() { return 2 + MAX_PIPES + MAX_SYMBOLS + MAX_LABELS + MAX_BELLS; }
 
 inline constexpr int view_member_bytes() {
   return static_cast<int>(sizeof(SchemaDoc)) + static_cast<int>(sizeof(EntityState)) * MAX_ENTITIES +
-         MAX_PIPES * MAX_PIPE_PTS * CHIP_POINT_BYTES + view_object_count() * CHIP_POINTER_BYTES + 72;
+         MAX_PIPES * MAX_PIPE_PTS * CHIP_POINT_BYTES + view_object_count() * CHIP_POINTER_BYTES + 80;
 }
 
 inline constexpr int estimated_view_bytes() { return view_lvgl_bytes() + view_member_bytes(); }
@@ -1111,10 +1172,11 @@ inline void format_label_text(const LabelRec &l, const EntityState &e, char *out
   }
 }
 
-// Nearest interactive (toggle) symbol whose drawn box (symbol_box_dimensions() around the
-// mapped centre, same uniform mapping as the drawing, issue #4), grown by slop_px on every
-// side, contains the tap; -1 if none. Overlaps go to the nearest centre.
-inline int hit_test_symbol(const SchemaDoc &doc, const Viewport &vp, int tap_x, int tap_y, int sym_sz, int slop_px) {
+// Nearest interactive (toggle) symbol whose drawn box (symbol_box_px() around the mapped
+// centre, same uniform mapping and the same min_px as the drawing, issue #4), grown by
+// slop_px on every side, contains the tap; -1 if none. Overlaps go to the nearest centre.
+inline int hit_test_symbol(const SchemaDoc &doc, const Viewport &vp, int tap_x, int tap_y, int sym_sz, int slop_px,
+                           int min_px = 0) {
   if (!doc.valid || vp.dw <= 0 || vp.dh <= 0) return -1;
   int best = -1;
   long long best_d2 = 0;
@@ -1123,7 +1185,7 @@ inline int hit_test_symbol(const SchemaDoc &doc, const Viewport &vp, int tap_x, 
     if (s.act != 't' || s.entity_idx < 0) continue;
     int box_w = sym_sz;
     int box_h = sym_sz;
-    symbol_box_dimensions(s.rot, sym_sz, box_w, box_h);
+    symbol_box_px(s, vp.dw, vp.dh, sym_sz, min_px, box_w, box_h);
     long long dx = tap_x - map_x(vp, s.x);
     long long dy = tap_y - map_y(vp, s.y);
     long long ax = dx < 0 ? -dx : dx;
