@@ -743,6 +743,8 @@ class AlarmPopup : public tessera::Popup {
 bool act_on_hit(const tessera::Plugin *plugin, const SchematicView &view, const TapHit &h) {
   if (h.symbol >= 0) {
     int slot = view.doc().symbols[h.symbol].entity_idx;
+    // hit() gives a symbol only with a bound slot; kept here too, so this function is safe on its own.
+    if (slot < 0 || slot >= MAX_ENTITIES || !view.states()[slot].entity_id[0]) return false;
     const char *eid = view.states()[slot].entity_id;
     if (view.confirm()) {
       tessera::show_popup(plugin, [plugin, slot, eid]() { return new ConfirmPopup(plugin, slot, eid); });
@@ -774,9 +776,11 @@ class HvacTile : public tessera::Tile {
     copy_str(entity_, sizeof(entity_), c.entity);
     view_.init(c.parent, c.width, c.height, plugin_, false);
     // The options come here only (gone after create()): kept for the card, which gets none.
-    plugin_->keep_options(c.tile, c.options);
+    plugin_->keep_options(this, c.tile, c.options);
     view_.set_options(c.options);
   }
+
+  ~HvacTile() override { plugin_->forget_options(this); }
 
   void on_state(JsonObjectConst data) override { view_.update(data); }
   void on_tick(uint32_t) override { view_.tick(); }
@@ -809,6 +813,7 @@ class HvacCard : public tessera::Card {
     {
       // The card gets no options (CardContext): the tile it was opened from kept them (keep_options).
       JsonDocument opts;
+      // None kept (or unreadable): an empty schema, so the card says "paste a schema" rather than drawing nothing.
       if (!plugin_->options_of(c.tile, opts)) opts.to<JsonObject>();
       view_.set_options(opts.as<JsonObjectConst>());
     }
@@ -929,29 +934,34 @@ class HvacCard : public tessera::Card {
 
 }  // namespace
 
-void HvacDrawerPlugin::keep_options(int tile, JsonObjectConst options) {
+void HvacDrawerPlugin::keep_options(const void *owner, int tile, JsonObjectConst options) {
+  forget_options(owner);
   if (tile < 0) return;
+  if (measureJson(options) > MAX_OPTIONS_JSON) return;  // more than Tessera ever sends: keep nothing, the card shows empty
   std::string json;
   serializeJson(options, json);
-  Kept *slot = nullptr;
-  for (Kept &k : kept_) {
-    if (k.tile == tile) {
-      slot = &k;
-      break;
-    }
-  }
-  if (!slot) {
-    slot = &kept_[next_kept_];
-    next_kept_ = (next_kept_ + 1) % MAX_KEPT;
-  }
-  slot->tile = tile;
-  slot->json = tessera::Text(json.data(), json.size());
+  Kept k;
+  k.owner = owner;
+  k.tile = tile;
+  k.json = tessera::Text(json.data(), json.size());
+  kept_.push_back(std::move(k));
 }
 
-bool HvacDrawerPlugin::options_of(int tile, JsonDocument &out) const {
+void HvacDrawerPlugin::forget_options(const void *owner) {
+  for (size_t i = 0; i < kept_.size();) {
+    if (kept_[i].owner == owner) kept_.erase(kept_.begin() + static_cast<long>(i));
+    else ++i;
+  }
+}
+
+bool HvacDrawerPlugin::options_of(int tile, JsonDocument &out) {
   if (tile < 0) return false;
-  for (const Kept &k : kept_) {
-    if (k.tile == tile) return !deserializeJson(out, k.json.data(), k.json.size());
+  // The newest of that index: a tile made anew for the same place may come before the old one is deleted.
+  for (size_t i = kept_.size(); i-- > 0;) {
+    if (kept_[i].tile != tile) continue;
+    if (!deserializeJson(out, kept_[i].json.data(), kept_[i].json.size())) return true;
+    kept_.erase(kept_.begin() + static_cast<long>(i));  // unreadable: dropped, not read again
+    return false;
   }
   return false;
 }
