@@ -181,6 +181,10 @@ static void test_v3() {
   CHECK(bw == 40 && bh == 50);
   symbol_box_px(doc.symbols[0], 648, 648, 30, 60, bw, bh);
   CHECK(bw == 60 && bh == 75);
+  // An extreme aspect (1295 x 1, review P3-1) is enlarged but never past the frame.
+  CHECK(parse_one("v3;r=100;Stk00000zz01", doc) == ParseError::OK);
+  symbol_box_px(doc.symbols[0], 648, 648, 30, 60, bw, bh);
+  CHECK(bw == 648 && bh == 60);
   // A v2 symbol keeps the nominal box (24 x 20 for rot 0 at 20).
   CHECK(parse_one("v2;r=100;Spu00000", doc) == ParseError::OK);
   symbol_box_px(doc.symbols[0], 648, 648, 20, 60, bw, bh);

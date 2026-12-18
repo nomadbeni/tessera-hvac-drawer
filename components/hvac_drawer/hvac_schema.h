@@ -748,6 +748,12 @@ inline void symbol_box_px(const SymbolRec &s, int dw, int dh, int nominal_px, in
     w = (w * min_px + shorter - 1) / shorter;
     h = (h * min_px + shorter - 1) / shorter;
   }
+  // A very elongated size (a hand-made schema) must not grow past the drawing: each side at most the frame's own,
+  // or the minimum where the frame is smaller still.
+  long long max_w = dw > min_px ? dw : min_px;
+  long long max_h = dh > min_px ? dh : min_px;
+  if (w > max_w) w = max_w;
+  if (h > max_h) h = max_h;
   out_w = static_cast<int>(w);
   out_h = static_cast<int>(h);
 }
