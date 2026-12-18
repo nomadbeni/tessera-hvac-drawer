@@ -844,19 +844,35 @@ static void test_code_rules() {
 }
 
 int main() {
+  // Unbuffered, and each block named first: a crash in CI still shows where it happened.
+  std::setvbuf(stdout, nullptr, _IONBF, 0);
+  std::printf("-- test_export_vectors\n");
   test_export_vectors();
+  std::printf("-- test_parse_error_vectors\n");
   test_parse_error_vectors();
+  std::printf("-- test_v3\n");
   test_v3();
+  std::printf("-- test_chunks\n");
   test_chunks();
+  std::printf("-- test_grammar\n");
   test_grammar();
+  std::printf("-- test_scaling\n");
   test_scaling();
+  std::printf("-- test_alarms\n");
   test_alarms();
+  std::printf("-- test_states\n");
   test_states();
+  std::printf("-- test_glyphs\n");
   test_glyphs();
+  std::printf("-- test_position\n");
   test_position();
+  std::printf("-- test_flow_dash\n");
   test_flow_dash();
+  std::printf("-- test_bell_list\n");
   test_bell_list();
+  std::printf("-- test_card_list\n");
   test_card_list();
+  std::printf("-- test_code_rules\n");
   test_code_rules();
   if (g_failures) {
     std::printf("test_schema: %d of %d checks FAILED\n", g_failures, g_checks);
