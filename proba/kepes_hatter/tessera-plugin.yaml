@@ -1,0 +1,34 @@
+id: hvac_picture_test
+version: 0.1.0
+api: "0.31"
+icon: image-check
+maintainer: nomadbeni
+license: MIT
+stage: example
+topics: [home]
+requires:
+  esphome: 2026.6.2
+boards: any
+flash_kb: 24
+attributes: [cloud, ai-developed]
+privacy: https://github.com/nomadbeni/tessera-hvac-drawer/tree/proba-kepes-hatter/proba/kepes_hatter#privacy
+
+permissions:
+  network: [raw.githubusercontent.com]
+
+tiles:
+  - id: picture
+    name: tile_picture
+    icon: image-check
+    sizes: { min: 3x3, max: 5x5, full: true }
+    memory: 12288  # felső becslés: test_math.h, ESTIMATED_BYTES (a fordítás ellenőrzi, hogy belefér)
+    pictures: 1
+    example: tile_picture_example
+  - id: ha_picture
+    name: tile_ha_picture
+    icon: image-outline
+    sizes: { min: 2x2, max: 5x5 }
+    memory: 1024
+    pictures: 1
+    domains: [image]
+    example: tile_ha_picture_example

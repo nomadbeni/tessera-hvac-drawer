@@ -1,0 +1,41 @@
+{
+  "_meta": { "name": "Magyar" },
+  "screen": {
+    "decimal": ",",
+    "mode_all": "Minden",
+    "mode_picture": "Csak a kép",
+    "mode_crosses": "Kép és keresztek",
+    "mode_live": "Csak az élő réteg",
+    "mode_no_flow": "Áramlás nélkül",
+    "strip_tile": "Csempe",
+    "strip_frame": "kép",
+    "strip_render": "Rajzolás",
+    "strip_loop": "Hurok",
+    "pic_waiting": "Kép: várakozik",
+    "pic_shown": "Kép: látszik,",
+    "pic_none": "Kép: nincs,",
+    "pic_failed": "Kép: nem jött meg,",
+    "pic_unsupported": "Kép: ez a kijelző nem tud képet mutatni",
+    "no_entity": "Válassz egy image entitást a csempéhez",
+    "chip_power": "Teljesítmény",
+    "chip_supply": "Előremenő",
+    "chip_return": "Visszatérő",
+    "chip_tank_top": "Puffer fent",
+    "chip_tank_bottom": "Puffer lent",
+    "chip_speed": "Fordulat",
+    "chip_room": "Helyiség",
+    "chip_air": "Befújt levegő",
+    "chip_outdoor": "Külső",
+    "second_live": "változik",
+    "second_still": "állandó",
+    "sample": "Éles szöveg: Őű 0123456789 °C"
+  },
+  "app": {
+    "name": "HVAC képháttér próba",
+    "summary": "Eldobható próba: kép a háttérben, élő réteg fölötte, kitalált értékekkel és mérésekkel.",
+    "tile_picture": "Képháttér próba",
+    "tile_picture_example": "Próbakép élő réteggel",
+    "tile_ha_picture": "Képentitás próba",
+    "tile_ha_picture_example": "Egy image entitás képe"
+  }
+}

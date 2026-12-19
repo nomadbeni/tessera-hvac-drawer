@@ -1,0 +1,4 @@
+tiles:
+  - tile: picture
+    name: HVAC test
+    sizes: [5x5]

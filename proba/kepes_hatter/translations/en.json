@@ -1,0 +1,41 @@
+{
+  "_meta": { "name": "English" },
+  "screen": {
+    "decimal": ".",
+    "mode_all": "Everything",
+    "mode_picture": "Picture only",
+    "mode_crosses": "Picture and crosses",
+    "mode_live": "Live layer only",
+    "mode_no_flow": "Without flow",
+    "strip_tile": "Tile",
+    "strip_frame": "picture",
+    "strip_render": "Drawing",
+    "strip_loop": "Loop",
+    "pic_waiting": "Picture: waiting",
+    "pic_shown": "Picture: shown,",
+    "pic_none": "Picture: none,",
+    "pic_failed": "Picture: did not come,",
+    "pic_unsupported": "Picture: this screen cannot show pictures",
+    "no_entity": "Choose an image entity for the tile",
+    "chip_power": "Power",
+    "chip_supply": "Supply",
+    "chip_return": "Return",
+    "chip_tank_top": "Tank top",
+    "chip_tank_bottom": "Tank bottom",
+    "chip_speed": "Speed",
+    "chip_room": "Room",
+    "chip_air": "Supply air",
+    "chip_outdoor": "Outdoor",
+    "second_live": "changing",
+    "second_still": "constant",
+    "sample": "Éles szöveg: Őű 0123456789 °C"
+  },
+  "app": {
+    "name": "HVAC picture background test",
+    "summary": "Throwaway test: a picture behind, a live layer over it, with invented values and measurements.",
+    "tile_picture": "Picture background test",
+    "tile_picture_example": "Test picture with a live layer",
+    "tile_ha_picture": "Image entity test",
+    "tile_ha_picture_example": "The picture of an image entity"
+  }
+}
