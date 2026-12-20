@@ -1,4 +1,5 @@
 #include "hvac_drawer.h"
+#include "hvac_ui.h"
 
 #include <cstdint>
 #include <cstring>
@@ -44,22 +45,6 @@ uint32_t fnv1a(uint32_t h, const char *s) {
   if (!s) return (h ^ 0xFFu) * 16777619u;  // a non-text list item
   for (; *s; ++s) h = (h ^ static_cast<uint8_t>(*s)) * 16777619u;
   return (h ^ 0x1Fu) * 16777619u;  // item separator
-}
-
-void copy_str(char *dst, size_t dst_sz, const char *src) {
-  if (!dst_sz) return;
-  if (!src) {
-    dst[0] = '\0';
-    return;
-  }
-  std::strncpy(dst, src, dst_sz - 1);
-  dst[dst_sz - 1] = '\0';
-}
-
-void show(lv_obj_t *obj, bool visible) {
-  if (!obj) return;
-  if (visible) lv_obj_remove_flag(obj, LV_OBJ_FLAG_HIDDEN);
-  else lv_obj_add_flag(obj, LV_OBJ_FLAG_HIDDEN);
 }
 
 // What a tap on the drawing hit.
@@ -604,31 +589,6 @@ void entity_name(JsonObjectConst data, int slot, const char *entity_id, char *ou
   copy_str(out, out_sz, name);
 }
 
-// A key of a popup: a block that takes taps (at least 7 mm high) with its word in the middle.
-struct PopupKey {
-  lv_obj_t *block = nullptr;
-  lv_obj_t *label = nullptr;
-  int x = 0, y = 0, w = 0, h = 0;
-
-  void make(lv_obj_t *parent, theme::Role fill, theme::Role ink, const std::string &text) {
-    block = tessera::ui::block(parent, fill);
-    tessera::ui::takes_taps(block);
-    label = tessera::ui::label(block, tessera::Font::BODY_LARGE, ink);
-    tessera::ui::set_text(label, text);
-    lv_obj_center(label);
-  }
-  void place(int px_x, int px_y, int px_w, int px_h) {
-    x = px_x;
-    y = px_y;
-    w = px_w;
-    h = px_h;
-    lv_obj_set_pos(block, x, y);
-    lv_obj_set_size(block, w, h);
-    lv_obj_center(label);
-  }
-  bool hit(int px_x, int px_y) const { return in_rect(px_x, px_y, x, y, w, h); }
-};
-
 // The confirmation before a switch (issue #6, the tile's `confirm` option): the question with the entity's name, and
 // two keys. Its name comes from the tile's data, which a popup shown from a tile or its card hears (Popup::on_state).
 class ConfirmPopup : public tessera::Popup {
@@ -641,7 +601,7 @@ class ConfirmPopup : public tessera::Popup {
     int gap = tessera::ui::px(12);
     int key_h = tessera::ui::mm(9);
     question_ = tessera::ui::text(c.parent, tessera::Font::TITLE, theme::INK);
-    int text_h = 2 * tessera::ui::line_height(tessera::Font::TITLE);
+    int text_h = question_height(tessera::ui::line_height(tessera::Font::TITLE), c.key);
     lv_obj_set_size(question_, c.width - c.corner, text_h);
     lv_obj_set_pos(question_, 0, 0);
     set_question(entity_id_);
@@ -988,6 +948,7 @@ bool HvacDrawerPlugin::options_of(int tile, JsonDocument &out) {
 void HvacDrawerPlugin::setup() {
   add_tile("schematic", [this]() { return new HvacTile(this); });
   add_card("detail", [this]() { return new HvacCard(this); }, true);
+  add_display();
 }
 
 }  // namespace hvac_drawer

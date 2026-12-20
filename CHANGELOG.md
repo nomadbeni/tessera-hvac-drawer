@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.0
+
+- **Valódi kijelzőn még nincs kipróbálva**: az egységtesztek, a hivatalos plugin-ellenőrző és a firmware-fordítás futott le.
+- Új csempe és teljes képernyős kártya: **Gépészeti rajz (kép)**. A HVAC Drawer kártya kész képet küld a Home Assistantnak, a kijelző ezt mutatja 1:1 méretben, és csak az élő elemeket rajzolja fölé: értékek három szövegméretben, állapotjelek (alakban is különböznek), szelepállás-sáv, álló áramlásnyíl, harang a riasztások számával. A HVAC Drawer Home Assistant integrációja kell hozzá; a közös adatformátum: `docs/DISPLAY.md`.
+- Egyetlen entitást (a rajz képentitását) kell kiválasztani, entitáslistát és sémasorokat nem kell bemásolni. Legfeljebb 120 élő elem és 40 érintési terület.
+- Entitás nélkül a csempe kiírja a pontos belső méretét: ezt kell a kártya küldésablakában megadni.
+- Érintés: `hvac_drawer.tap` művelet (új engedély a manifestben). Csak a rajzzal együtt közzétett, kapcsolhatónak jelölt elemek kapcsolhatók; ahol a rajz kéri, megerősítő ablakkal. A kijelző jelzi az elküldést, és azt is, ha nem látszik változás.
+- Érthető üzenet, ha az entitás nem elérhető, nem a HVAC Drawer rajza, újabb formátumú, hiányos vagy túl nagy, ha a kép nem jön meg, ha a kijelző nem mutat képet, vagy ha a kép más méretű csempéhez készült.
+- A megerősítő ablak mellett keret mutatja, melyik elemről szól a kérdés.
+- Javítás a korábbi sémacsempében (a már kiadott változatokat is érintette): a megerősítő ablakban a **Kapcsolás** gomb a bezáró gomb alsó része alá ért, ezért a bezáró gomb alsó részére koppintva a plugin kapcsolhatott. A gombok mostantól a bezáró gomb alatt vannak.
+- A korábbi sémacsempe egyébként változatlanul működik; a neve mostantól jelzi, hogy ez a régebbi módszer.
+- Új egységtesztek (`tests/test_display.cpp`), véletlenszerűen rontott bemenettel is.
+
 ## 0.4.0
 - Állapot: fejlesztői változat. A 0.3.1 egy valódi kijelzőn már rajzolt; ez a változat az ott látott megjelenési hibákat javítja, a kijelzős próbája még hátravan.
 - Új: **`hvac-tessera-v3` séma** (a HVAC Drawer kártya következő kiadásától exportálja). A szimbólumrekord a forgatás után a rajz szerinti méretet is hordozza (`S<kind><xy><rot><w><h>…`), az entitásindex `0`–`h`. A `v2` séma továbbra is olvasható (egyforma, névleges szimbólumméret, `e1`–`e12`).

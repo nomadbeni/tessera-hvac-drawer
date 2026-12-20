@@ -1115,6 +1115,10 @@ inline int rows_that_fit(int height, int row_h) {
 // A rectangle test for the keys of a popup (x, y, w, h).
 inline bool in_rect(int px, int py, int x, int y, int w, int h) { return px >= x && px < x + w && py >= y && py < y + h; }
 
+// How high the question above a popup's keys is: two lines, and never less than the round close key beside it (`key`).
+// With less, a finger on the lower part of the close key switches.
+constexpr int question_height(int line, int key) { return 2 * line > key ? 2 * line : key; }
+
 // ---- The tile's memory price (Tessera rule 8, issue #3) ---------------------------------
 
 // Every LVGL object of the view is made up front for the wire capacities (MAX_*, docs/TESSERA.md 4.3, the same as the
