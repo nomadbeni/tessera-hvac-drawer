@@ -301,6 +301,11 @@ class PictureView : private HvacDrawerPlugin::Asker {
       write_strip();
       return;
     }
+    if (std::strcmp(doc_.pic, next.pic) != 0) {
+      // The same drawing with other state colours: the old picture stays until the new one is here.
+      std::memcpy(doc_.pic, next.pic, sizeof(doc_.pic));
+      ask_picture(picture_ == Picture::SHOWN);
+    }
     change_to(next);
   }
 
@@ -368,6 +373,7 @@ class PictureView : private HvacDrawerPlugin::Asker {
     in.has_fmt = !a["fmt"].isNull();
     in.fmt = a["fmt"] | -1;
     in.rev = a["rev"] | static_cast<const char *>(nullptr);
+    in.p = a["p"] | static_cast<const char *>(nullptr);
     in.alt = a["alt"] | static_cast<const char *>(nullptr);
     in.has_n = a["n"].is<int>();
     in.n = a["n"] | -1;
@@ -433,13 +439,14 @@ class PictureView : private HvacDrawerPlugin::Asker {
     return a.state != b.state || std::strcmp(a.text, b.text) != 0;
   }
 
-  void ask_picture() {
+  // `quiet`: a picture of this drawing shows already, so nothing is said while the next one comes.
+  void ask_picture(bool quiet = false) {
     if (doc_.issue != Issue::NONE || !place_) return;
     char url[ENTITY_BYTES + 40];
     if (!picture_url(doc_, entity_, dark(), url, sizeof(url))) return;
     if (url_.size() && !std::strcmp(url_.c_str(), url) && picture_ != Picture::NONE) return;
     url_ = url;
-    picture_ = Picture::WAITING;
+    if (!quiet) picture_ = Picture::WAITING;
     ui::set_picture(place_, url, tessera::Fit::CONTAIN);
   }
 

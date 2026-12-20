@@ -55,6 +55,7 @@ struct Attributes {
   const char *state = "2026-12-20T10:00:00+00:00";
   bool has_fmt = true;
   int fmt = 1;
+  const char *p = nullptr;
   std::string rev = "0123abcd", alt = "image.hvac_kazanhaz_vilagos";
   int n = 0;
   std::vector<std::string> d, v, s;
@@ -74,6 +75,7 @@ struct Attributes {
     in.has_fmt = has_fmt;
     in.fmt = fmt;
     in.rev = rev.c_str();
+    in.p = p;
     in.alt = alt.c_str();
     in.has_n = true;
     in.n = n;
@@ -142,6 +144,21 @@ static void test_sample() {
   char tiny[20];
   CHECK(!picture_url(*doc, "image.hvac_kazanhaz", true, tiny, sizeof(tiny)) && !tiny[0]);
 
+  // State colours: the address follows `p`, the drawing (taps) still `rev`; in fmt 1 a stray `p` says nothing.
+  {
+    Attributes a = sample();
+    a.p = "89abcdef";
+    CHECK(!std::strcmp(a.load_doc()->pic, "0123abcd"));
+    a.fmt = 2;
+    const auto one = a.load_doc();
+    CHECK(picture_url(*one, "image.hvac_kazanhaz", true, url, sizeof(url)));
+    CHECK(!std::strcmp(url, "/api/image_proxy/image.hvac_kazanhaz?v=89abcdef"));
+    CHECK(picture_url(*one, "image.hvac_kazanhaz", false, url, sizeof(url)));
+    CHECK(!std::strcmp(url, "/api/image_proxy/image.hvac_kazanhaz_vilagos?v=89abcdef"));
+    CHECK(same_drawing(*one, "image.hvac_kazanhaz", "image.hvac_kazanhaz", "0123abcd"));
+    CHECK(same_layout(*one, *sample().load_doc()));
+  }
+
   // Without a light picture the dark one shows in both looks; so it does when `alt` is no entity.
   for (const char *alt : {"", "image", "image.x?y", "image..x", ".x", "x."}) {
     Attributes a = sample();
@@ -167,10 +184,15 @@ static void test_issues() {
   CHECK(with([](Attributes &a) { a.state = "unknown"; a.has_fmt = false; }) == Issue::UNAVAILABLE);
   CHECK(with([](Attributes &a) { a.state = "unknown"; }) == Issue::NONE);
   CHECK(with([](Attributes &a) { a.has_fmt = false; }) == Issue::NOT_OURS);
-  CHECK(with([](Attributes &a) { a.fmt = 2; }) == Issue::UNKNOWN_FMT);
+  CHECK(with([](Attributes &a) { a.fmt = 3; }) == Issue::UNKNOWN_FMT);
   CHECK(with([](Attributes &a) { a.fmt = -1; }) == Issue::UNKNOWN_FMT);
   // An unknown format is told before anything else of it is judged.
-  CHECK(with([](Attributes &a) { a.fmt = 2; a.d = {"?"}; a.rev = ""; }) == Issue::UNKNOWN_FMT);
+  CHECK(with([](Attributes &a) { a.fmt = 3; a.d = {"?"}; a.rev = ""; }) == Issue::UNKNOWN_FMT);
+  CHECK(with([](Attributes &a) { a.fmt = 0; }) == Issue::UNKNOWN_FMT);
+  // With state colours the picture has a version of its own.
+  CHECK(with([](Attributes &a) { a.fmt = 2; a.p = "89abcdef"; }) == Issue::NONE);
+  for (const char *p : {static_cast<const char *>(nullptr), "", "0123abc", "0123ABCD", "0123abc&"})
+    CHECK(with([p](Attributes &a) { a.fmt = 2; a.p = p; }) == Issue::BAD_REV);
   for (const char *rev : {"", "0123abc", "0123abcde", "0123ABCD", "0123abc/", "../../.."})
     CHECK(with([rev](Attributes &a) { a.rev = rev; }) == Issue::BAD_REV);
   for (int n : {-1, 0, 4, 6, 121, 1 << 30}) CHECK(with([n](Attributes &a) { a.n = n; }) == Issue::COUNT);
@@ -511,7 +533,7 @@ static void test_files() {
   CHECK(tile != std::string::npos);
   const std::string part = manifest.substr(tile);
   CHECK(part.find("domains: [image]") != std::string::npos && part.find("pictures: 1") != std::string::npos);
-  CHECK(part.find("attributes: [fmt, rev, n, alt, d, v, s]") != std::string::npos);
+  CHECK(part.find("attributes: [fmt, rev, p, n, alt, d, v, s]") != std::string::npos);
   CHECK(manifest.find("- hvac_drawer.tap\n") != std::string::npos);
   const int memory = std::atoi(part.c_str() + part.find("memory:") + 7);
   std::printf("test_display: estimated tile memory %d B (Doc %d B), manifest %d B\n", estimated_bytes(), int(sizeof(Doc)), memory);

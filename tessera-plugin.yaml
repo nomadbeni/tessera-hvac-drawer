@@ -1,5 +1,5 @@
 id: hvac_drawer
-version: 0.5.0
+version: 0.6.0
 api: "0.31"
 icon: radiator
 maintainer: nomadbeni
@@ -54,7 +54,7 @@ tiles:
     memory: 8192  # becslés: 6006 B (hvac_display.h estimated_bytes(), tests/test_display.cpp) + tartalék
     pictures: 1
     domains: [image]
-    attributes: [fmt, rev, n, alt, d, v, s]
+    attributes: [fmt, rev, p, n, alt, d, v, s]
     has_attributes: [fmt, rev, d]
     example: pic_tile_example
 
