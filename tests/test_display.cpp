@@ -640,6 +640,15 @@ int main() {
   test_marks();
   test_lag();
   test_files();
+  {
+    // fmt 3 without `p` (untinted picture) must be accepted and fall back to rev.
+    Attributes a = sample();
+    a.fmt = 3;
+    a.p = nullptr;
+    const auto d = a.load_doc();
+    CHECK(d->issue == Issue::NONE);
+    CHECK(std::strcmp(d->pic, d->rev) == 0);
+  }
   if (g_failures) {
     std::printf("test_display: %d of %d checks FAILED\n", g_failures, g_checks);
     return EXIT_FAILURE;
