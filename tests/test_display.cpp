@@ -194,10 +194,10 @@ static void test_issues() {
   CHECK(with([](Attributes &a) { a.state = "unknown"; a.has_fmt = false; }) == Issue::UNAVAILABLE);
   CHECK(with([](Attributes &a) { a.state = "unknown"; }) == Issue::NONE);
   CHECK(with([](Attributes &a) { a.has_fmt = false; }) == Issue::NOT_OURS);
-  CHECK(with([](Attributes &a) { a.fmt = 3; }) == Issue::UNKNOWN_FMT);
+  CHECK(with([](Attributes &a) { a.fmt = 4; }) == Issue::UNKNOWN_FMT);
   CHECK(with([](Attributes &a) { a.fmt = -1; }) == Issue::UNKNOWN_FMT);
   // An unknown format is told before anything else of it is judged.
-  CHECK(with([](Attributes &a) { a.fmt = 3; a.d = {"?"}; a.rev = ""; }) == Issue::UNKNOWN_FMT);
+  CHECK(with([](Attributes &a) { a.fmt = 4; a.d = {"?"}; a.rev = ""; }) == Issue::UNKNOWN_FMT);
   CHECK(with([](Attributes &a) { a.fmt = 0; }) == Issue::UNKNOWN_FMT);
   // With state colours the picture has a version of its own.
   CHECK(with([](Attributes &a) { a.fmt = 2; a.p = "89abcdef"; }) == Issue::NONE);
@@ -244,7 +244,7 @@ static void test_grammar() {
   };
   const std::string head = "1" + nn(800) + nn(480);
   CHECK(parse(head) == Issue::NONE);
-  for (const std::string &d : {std::string(), std::string("1"), std::string("1m8d"), "2" + nn(800) + nn(480), "1" + nn(199) + nn(480),
+  for (const std::string &d : {std::string(), std::string("1"), std::string("1m8d"), "3" + nn(800) + nn(480), "1" + nn(199) + nn(480),
                                "1" + nn(800) + nn(1281), std::string("1M8dc"), std::string("1zzzz")})
     CHECK(parse(d) == Issue::BAD_HEADER);
   CHECK(parse(head + "X0101") == Issue::BAD_RECORD);

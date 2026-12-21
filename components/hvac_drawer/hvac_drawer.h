@@ -42,11 +42,28 @@ class HvacDrawerPlugin : public esphome::Component, public tessera::Plugin {
   void end_question(uint32_t number);     // its popup is gone; nothing for an older question
   void forget_question(const Asker *asker);
 
+  // Receives replies to tessera::send() (hvac_drawer/history) while TrendPopup is open.
+  class TrendListener {
+   public:
+    virtual void on_history(JsonObjectConst msg) = 0;
+
+   protected:
+    ~TrendListener() = default;
+  };
+  void set_trend_listener(TrendListener *listener) { trend_listener_ = listener; }
+  void clear_trend_listener(const TrendListener *listener) {
+    if (trend_listener_ == listener) trend_listener_ = nullptr;
+  }
+  void on_message(JsonObjectConst message) override {
+    if (trend_listener_) trend_listener_->on_history(message);
+  }
+
  private:
   // The picture tile and its card (hvac_display.cpp).
   void add_display();
   SentTap sent_tap_;
   Asker *asker_ = nullptr;
+  TrendListener *trend_listener_ = nullptr;
   uint32_t question_ = 0;
 
   // Tessera holds a tile's options to 1280 B (OPTIONS_BYTES); the defaults it fills in and ArduinoJson's own

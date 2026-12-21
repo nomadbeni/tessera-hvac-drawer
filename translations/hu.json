@@ -29,6 +29,13 @@
     "pic_old": "Régi színek: az új kép nem érkezett meg.",
     "pic_other_size": "Más méret, küldd el újra",
     "tap_question": "Kapcsolod a megérintett elemet?",
+    "tap_question_named": "{name}: kapcsolod?",
+    "alarm_list_title": "Aktív riasztások",
+    "trend_loading": "Előzmények betöltése...",
+    "trend_no_data": "Nincs elérhető előzményadat.",
+    "trend_1h": "1ó",
+    "trend_24h": "24ó",
+    "trend_7d": "7n",
     "tap_sent": "Elküldve, várakozás a változásra...",
     "tap_not_sent": "Nem ment el: nincs kapcsolat a Home Assistanttal.",
     "tap_no_answer": "Nem látszik változás. Ha nem kapcsolt: engedélyezd az eszköznek a Home Assistant műveleteket (ESPHome integráció)."

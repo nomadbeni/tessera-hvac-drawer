@@ -13,7 +13,7 @@
 namespace hvac_drawer {
 namespace display {
 
-static constexpr int FMT = 2;           // with state colours; 1: a picture that stays the same
+static constexpr int FMT = 3;           // 3: names, trend, history, alarm list; 2: state colours; 1: plain
 static constexpr int MAX_SLOTS = 120;
 static constexpr int MAX_TAPS = 40;
 static constexpr int MAX_COORD = 1280;
@@ -22,8 +22,12 @@ static constexpr int MAX_SIDE = 1280;
 static constexpr int PIECE_BYTES = 48;     // Tessera cuts a list's text here
 static constexpr int MAX_PIECES = 64;      // more than 2600 bytes of data can hold in full pieces
 static constexpr int TEXT_BYTES = 16;      // 12 bytes of the contract, room for a longer one, and the NUL
-// "1" and the size, the longest record of a slot (V, 9) and of a tap (T, 10) each, and the NUL.
-static constexpr size_t D_BYTES = 5 + MAX_SLOTS * 9 + MAX_TAPS * 10 + 1;
+static constexpr int NAME_BYTES = 28;      // 24 UTF-8 bytes of the contract and the NUL
+static constexpr int MAX_ALARM_NAMES = 12;
+static constexpr size_t ALARM_RAW_BYTES = 512;
+static constexpr size_t ALARM_ACTIVE_BYTES = 64;
+// "2" and the size, the longest record of a slot (V, 10) and of a tap (T, 10) each, and the NUL.
+static constexpr size_t D_BYTES = 5 + MAX_SLOTS * 10 + MAX_TAPS * 10 + 1;
 static constexpr size_t V_BYTES = 2600;    // all of a tile's data is at most this
 static constexpr size_t S_BYTES = MAX_SLOTS + 1;
 static constexpr size_t ENTITY_BYTES = 128;
@@ -86,19 +90,24 @@ struct Slot {
   uint8_t size = 0;             // V: 0 small, 1 medium, 2 large
   char opt = 0;                 // V: l c r, F: n e s w
   char state = '-';             // its character of `s`
+  char trend = '.';             // its character of `t` ('+', '-', '=', '.')
+  bool has_trend = false;       // V: d version '2' trend flag == '1'
   char text[TEXT_BYTES] = {};   // its text of `v`
 };
 struct Tap {
   int16_t x = 0, y = 0, w = 0, h = 0;
   bool confirm = false;
+  char name[NAME_BYTES] = {};   // optional short name from `tn`
 };
 struct Doc {
   Issue issue = Issue::NO_ENTITY;
   int16_t width = 0, height = 0;
   uint8_t slot_count = 0, tap_count = 0;
   char rev[9] = {};
-  char pic[9] = {};             // the picture's version: its own in fmt 2 (a new one for every state colour), else `rev`
+  char pic[9] = {};             // the picture's version: its own in fmt >= 2 (a new one for every state colour), else `rev`
   char alt[ENTITY_BYTES] = {};  // the light picture's entity, "" for none
+  char alarm_names_raw[ALARM_RAW_BYTES] = {};
+  char alarm_active_raw[ALARM_ACTIVE_BYTES] = {};
   Slot slots[MAX_SLOTS];
   Tap taps[MAX_TAPS];
 };
@@ -115,6 +124,8 @@ struct Input {
   int n = 0;
   const char *const *d = nullptr, *const *v = nullptr, *const *s = nullptr;  // pieces, null for one that is no text
   int d_count = 0, v_count = 0, s_count = 0;                                 // -1: the attribute is no list
+  const char *const *t = nullptr, *const *tn = nullptr, *const *an = nullptr, *const *a = nullptr;
+  int t_count = 0, tn_count = 0, an_count = 0, a_count = 0;
 };
 
 // Two lowercase base36 digits, -1 for anything else. Reads p[1] only when p[0] is a digit.
@@ -240,7 +251,8 @@ inline bool valid_entity(const char *id) {
 // Reads `d` (joined). Fills width, height, slots and taps; a letter or a field it does not know is an error.
 inline Issue parse_description(const char *d, Doc &doc) {
   size_t left = std::strlen(d);
-  if (left < 5 || d[0] != '1') return Issue::BAD_HEADER;
+  if (left < 5 || (d[0] != '1' && d[0] != '2')) return Issue::BAD_HEADER;
+  const bool is_v3 = d[0] == '2';
   const int width = base36(d + 1), height = base36(d + 3);
   if (width < MIN_SIDE || width > MAX_SIDE || height < MIN_SIDE || height > MAX_SIDE) return Issue::BAD_HEADER;
   doc.width = static_cast<int16_t>(width);
@@ -294,6 +306,7 @@ inline Issue parse_description(const char *d, Doc &doc) {
       if (kind == 'V') {
         s.size = static_cast<uint8_t>(one("012") - '0');
         s.opt = one("lcr");
+        if (is_v3) s.has_trend = one("01") == '1';
       } else if (kind == 'F') {
         s.opt = one("nesw");
       }
@@ -338,7 +351,96 @@ inline Issue load(const Input &in, char *scratch, size_t scratch_size, Doc &doc)
   i = join(in.s, in.s_count, scratch, scratch_size < S_BYTES ? scratch_size : S_BYTES);
   if (i != Issue::NONE) return no(i == Issue::TOO_LONG ? Issue::COUNT : i);
   if (!split_states(scratch, in.n, doc.slots)) return no(Issue::COUNT);
+  // Optional fmt 3 attributes: t (trend marks), tn (tap names), an/a (alarm names & active indices).
+  doc.alarm_names_raw[0] = '\0';
+  doc.alarm_active_raw[0] = '\0';
+  if (in.fmt >= 3) {
+    if (in.t && in.t_count > 0) {
+      if (join(in.t, in.t_count, scratch, scratch_size < S_BYTES ? scratch_size : S_BYTES) == Issue::NONE &&
+          std::strlen(scratch) == static_cast<size_t>(in.n)) {
+        for (int k = 0; k < in.n; ++k) doc.slots[k].trend = scratch[k];
+      }
+    }
+    if (in.tn && in.tn_count > 0) {
+      if (join(in.tn, in.tn_count, scratch, scratch_size < V_BYTES ? scratch_size : V_BYTES) == Issue::NONE) {
+        int ti = 0;
+        const char *from = scratch;
+        for (const char *ptr = scratch;; ++ptr) {
+          if (*ptr && *ptr != '|') continue;
+          if (ti < doc.tap_count) copy_text(doc.taps[ti].name, NAME_BYTES, from, ptr);
+          ++ti;
+          if (!*ptr) break;
+          from = ptr + 1;
+        }
+      }
+    }
+    if (in.an && in.an_count > 0) {
+      if (join(in.an, in.an_count, doc.alarm_names_raw, sizeof(doc.alarm_names_raw)) != Issue::NONE) {
+        doc.alarm_names_raw[0] = '\0';
+      }
+    }
+    if (in.a && in.a_count > 0) {
+      if (join(in.a, in.a_count, doc.alarm_active_raw, sizeof(doc.alarm_active_raw)) != Issue::NONE) {
+        doc.alarm_active_raw[0] = '\0';
+      }
+    }
+  }
   return doc.issue = Issue::NONE;
+}
+
+// Extracts the active alarm names for the `bell_ord`-th A slot (0-based) into `out` (one name per line).
+// Returns the number of active names written.
+inline int active_alarm_list(const Doc &doc, int bell_ord, char *out, size_t size) {
+  if (size) out[0] = '\0';
+  if (bell_ord < 0 || !doc.alarm_names_raw[0] || !doc.alarm_active_raw[0] || !size) return 0;
+  // Find the bell_ord-th ';'-separated group in alarm_names_raw.
+  const char *ng = doc.alarm_names_raw;
+  for (int b = 0; b < bell_ord; ++b) {
+    ng = std::strchr(ng, ';');
+    if (!ng) return 0;
+    ++ng;
+  }
+  const char *ng_end = std::strchr(ng, ';');
+  if (!ng_end) ng_end = ng + std::strlen(ng);
+  // Find the bell_ord-th '|'-separated group in alarm_active_raw.
+  const char *ag = doc.alarm_active_raw;
+  for (int b = 0; b < bell_ord; ++b) {
+    ag = std::strchr(ag, '|');
+    if (!ag) return 0;
+    ++ag;
+  }
+  const char *ag_end = std::strchr(ag, '|');
+  if (!ag_end) ag_end = ag + std::strlen(ag);
+  // Split names inside ng..ng_end.
+  const char *n_from[MAX_ALARM_NAMES] = {};
+  const char *n_to[MAX_ALARM_NAMES] = {};
+  int n_count = 0;
+  const char *s = ng;
+  for (const char *p = ng; p <= ng_end && n_count < MAX_ALARM_NAMES; ++p) {
+    if (p == ng_end || *p == '|') {
+      n_from[n_count] = s;
+      n_to[n_count] = p;
+      ++n_count;
+      s = p + 1;
+    }
+  }
+  size_t at = 0;
+  int written = 0;
+  for (const char *p = ag; p < ag_end; ++p) {
+    const int idx = (*p >= '0' && *p <= '9') ? (*p - '0') : (*p >= 'a' && *p <= 'z') ? (*p - 'a' + 10) : -1;
+    if (idx < 0 || idx >= n_count) continue;
+    char name[NAME_BYTES] = {};
+    copy_text(name, sizeof(name), n_from[idx], n_to[idx]);
+    if (!name[0]) continue;
+    const size_t nlen = std::strlen(name);
+    if (at + nlen + (written ? 1 : 0) + 1 >= size) break;
+    if (written) out[at++] = '\n';
+    std::memcpy(out + at, name, nlen);
+    at += nlen;
+    out[at] = '\0';
+    ++written;
+  }
+  return written;
 }
 
 // Whether two descriptions have the same parts in the same places. The integration raises `rev` with every change of

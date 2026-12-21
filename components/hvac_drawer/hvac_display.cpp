@@ -388,6 +388,7 @@ class PictureView : private HvacDrawerPlugin::Asker {
   void read(JsonObjectConst data, Doc &out) const {
     JsonObjectConst a = data["attributes"];
     const char *d[MAX_PIECES] = {}, *v[MAX_PIECES] = {}, *s[MAX_PIECES] = {};
+    const char *tr[MAX_PIECES] = {}, *tn[MAX_PIECES] = {}, *an[MAX_PIECES] = {}, *al[MAX_PIECES] = {};
     Input in;
     in.chosen = entity_[0] != '\0';
     in.wait = data["wait"] | static_cast<const char *>(nullptr);
@@ -402,9 +403,17 @@ class PictureView : private HvacDrawerPlugin::Asker {
     in.d = d;
     in.v = v;
     in.s = s;
+    in.t = tr;
+    in.tn = tn;
+    in.an = an;
+    in.a = al;
     in.d_count = pieces(a["d"], d);
     in.v_count = pieces(a["v"], v);
     in.s_count = pieces(a["s"], s);
+    in.t_count = a["t"].isNull() ? 0 : pieces(a["t"], tr);
+    in.tn_count = a["tn"].isNull() ? 0 : pieces(a["tn"], tn);
+    in.an_count = a["an"].isNull() ? 0 : pieces(a["an"], an);
+    in.a_count = a["a"].isNull() ? 0 : pieces(a["a"], al);
     tessera::List<char> scratch(V_BYTES, '\0');
     load(in, scratch.data(), scratch.size(), out);
     if (out.issue == Issue::NO_ENTITY) out.issue = blank_;
@@ -675,6 +684,13 @@ class PictureView : private HvacDrawerPlugin::Asker {
     }
     pen.text(a.x1 + metrics_.pad + lead(s, metrics_), a.y1 + 1, f.width + 2, s.text, SIZES[f.font],
              ui::color(s.state == 'u' ? theme::MUTED : theme::INK));
+    if (s.trend == '+' || s.trend == '-') {
+      const char *arrow = s.trend == '+'
+                              ? (ui::covers("↑", SIZES[f.font]) ? "↑" : "^")
+                              : (ui::covers("↓", SIZES[f.font]) ? "↓" : "v");
+      pen.text(a.x1 + metrics_.pad + lead(s, metrics_) + f.width + 2, a.y1 + 1, ui::px(14), arrow, SIZES[f.font],
+               ui::color(s.trend == '+' ? theme::ACCENT : theme::MUTED));
+    }
   }
 
   void draw_bar(const Pen &pen, const Slot &s, const lv_area_t &a) const {
@@ -747,13 +763,14 @@ class PictureView : private HvacDrawerPlugin::Asker {
 static_assert(sizeof(PictureView) <= static_cast<size_t>(member_bytes()), "raise display::member_bytes() and the manifest's memory");
 #endif
 
-// "Switch the marked part?" The contract carries no names, so the question cannot say which one.
 class TapPopup : public tessera::Popup {
  public:
-  TapPopup(HvacDrawerPlugin *plugin, const char *entity, const char *rev, int index, uint32_t question)
+  TapPopup(HvacDrawerPlugin *plugin, const char *entity, const char *rev, int index, uint32_t question,
+           const char *name = "")
       : plugin_(plugin), index_(index), number_(question) {
     copy_str(entity_, sizeof(entity_), entity);
     copy_str(rev_, sizeof(rev_), rev);
+    copy_str(name_, sizeof(name_), name ? name : "");
   }
 
   ~TapPopup() override { plugin_->end_question(number_); }
@@ -764,7 +781,14 @@ class TapPopup : public tessera::Popup {
     question_ = ui::text(c.parent, Font::TITLE, theme::INK);
     lv_obj_set_size(question_, c.width - c.corner, text_h);
     lv_obj_set_pos(question_, 0, 0);
-    ui::set_text(question_, plugin_->text("tap_question"));
+    if (name_[0]) {
+      std::string q = plugin_->text("tap_question_named");
+      const auto pos = q.find("{name}");
+      if (pos != std::string::npos) q.replace(pos, 6, name_);
+      ui::set_text(question_, q.c_str());
+    } else {
+      ui::set_text(question_, plugin_->text("tap_question"));
+    }
     const int key_w = (c.width - gap) / 2;
     cancel_.make(c.parent, theme::BUTTON, theme::INK, plugin_->text("cancel"));
     yes_.make(c.parent, theme::ACCENT, theme::ON_ACCENT, plugin_->text("switch"));
@@ -801,28 +825,208 @@ class TapPopup : public tessera::Popup {
   uint32_t number_;
   char entity_[ENTITY_BYTES] = {};
   char rev_[9] = {};
+  char name_[NAME_BYTES] = {};
   lv_obj_t *question_ = nullptr;
   PopupKey cancel_, yes_;
   bool done_ = false;  // a key was tapped, the popup is closing
 };
 
+// Shows the list of active alarm names for an A bell (fmt 3).
+class AlarmListPopup : public tessera::Popup {
+ public:
+  AlarmListPopup(HvacDrawerPlugin *plugin, const char *lines) : plugin_(plugin) {
+    copy_str(lines_, sizeof(lines_), lines ? lines : "");
+  }
+  void open(const tessera::PopupContext &c) override {
+    const int gap = ui::px(8), title_h = ui::line_height(Font::TITLE);
+    title_ = ui::text(c.parent, Font::TITLE, theme::INK);
+    lv_obj_set_size(title_, c.width - c.corner, title_h);
+    lv_obj_set_pos(title_, 0, 0);
+    ui::set_text(title_, plugin_->text("alarm_list_title"));
+    body_ = ui::text_lines(c.parent, Font::BODY, theme::INK);
+    lv_obj_set_size(body_, c.width, ui::mm(30));
+    lv_obj_set_pos(body_, 0, title_h + gap);
+    ui::set_text(body_, lines_);
+  }
+  void on_theme() override {
+    ui::set_color(title_, theme::INK);
+    ui::set_color(body_, theme::INK);
+  }
+  void on_tap() override { tessera::close_popup(plugin_); }
+
+ private:
+  HvacDrawerPlugin *plugin_;
+  char lines_[ALARM_RAW_BYTES] = {};
+  lv_obj_t *title_ = nullptr, *body_ = nullptr;
+};
+
+// Opens on tap of a V value with trend:1 (fmt 3). Asks the integration via tessera::send()
+// for compacted history points (hvac_drawer/history) without exposing sensor entity_ids.
+class TrendPopup : public tessera::Popup, public HvacDrawerPlugin::TrendListener {
+ public:
+  TrendPopup(HvacDrawerPlugin *plugin, const char *entity, const char *rev, int slot)
+      : plugin_(plugin), slot_(slot) {
+    copy_str(entity_, sizeof(entity_), entity);
+    copy_str(rev_, sizeof(rev_), rev);
+  }
+  ~TrendPopup() override { plugin_->clear_trend_listener(this); }
+  void open(const tessera::PopupContext &c) override {
+    const int gap = ui::px(8), title_h = ui::line_height(Font::TITLE), key_h = ui::mm(8);
+    const int info_h = ui::line_height(Font::BODY);
+    title_ = ui::text(c.parent, Font::TITLE, theme::INK);
+    lv_obj_set_size(title_, c.width - c.corner, title_h);
+    lv_obj_set_pos(title_, 0, 0);
+    ui::set_text(title_, plugin_->text("trend_loading"));
+    const int bw = (c.width - 2 * gap) / 3;
+    b1h_.make(c.parent, theme::ACCENT, theme::ON_ACCENT, plugin_->text("trend_1h"));
+    b24h_.make(c.parent, theme::BUTTON, theme::INK, plugin_->text("trend_24h"));
+    b7d_.make(c.parent, theme::BUTTON, theme::INK, plugin_->text("trend_7d"));
+    const int by = title_h + gap;
+    b1h_.place(0, by, bw, key_h);
+    b24h_.place(bw + gap, by, bw, key_h);
+    b7d_.place(2 * (bw + gap), by, bw, key_h);
+    status_ = ui::text(c.parent, Font::BODY, theme::MUTED);
+    lv_obj_set_size(status_, c.width, info_h);
+    lv_obj_set_pos(status_, 0, by + key_h + gap);
+    ui::set_text(status_, plugin_->text("trend_loading"));
+    chart_ = lv_chart_create(c.parent);
+    lv_chart_set_type(chart_, LV_CHART_TYPE_LINE);
+    lv_chart_set_point_count(chart_, 60);
+    lv_obj_set_size(chart_, c.width, ui::mm(28));
+    lv_obj_set_pos(chart_, 0, by + key_h + gap + info_h + ui::px(4));
+    lv_obj_set_style_bg_color(chart_, ui::color(theme::CARD), 0);
+    lv_obj_set_style_border_color(chart_, ui::color(theme::MUTED), 0);
+    lv_obj_set_style_border_width(chart_, 1, 0);
+    lv_obj_set_style_size(chart_, 0, 0, LV_PART_INDICATOR);
+    lv_obj_set_style_line_width(chart_, ui::px(2), LV_PART_ITEMS);
+    series_ = lv_chart_add_series(chart_, ui::color(theme::ACCENT), LV_CHART_AXIS_PRIMARY_Y);
+    plugin_->set_trend_listener(this);
+    request_history(24);
+  }
+  void on_theme() override {
+    ui::set_color(title_, theme::INK);
+    ui::set_color(status_, theme::MUTED);
+    if (chart_) {
+      lv_obj_set_style_bg_color(chart_, ui::color(theme::CARD), 0);
+      lv_obj_set_style_border_color(chart_, ui::color(theme::MUTED), 0);
+    }
+    paint_buttons();
+  }
+  void on_tap() override {
+    const auto at = tessera::tap_point();
+    if (b1h_.hit(at.x, at.y)) request_history(1);
+    else if (b24h_.hit(at.x, at.y)) request_history(24);
+    else if (b7d_.hit(at.x, at.y)) request_history(168);
+  }
+  void on_history(JsonObjectConst msg) override {
+    if ((msg["re"] | 0u) != req_id_) return;
+    if (!(msg["ok"] | false)) {
+      ui::set_text(status_, plugin_->text("trend_no_data"));
+      return;
+    }
+    JsonObjectConst res = msg["result"];
+    const char *name = res["name"] | "";
+    const char *unit = res["unit"] | "";
+    const float lo = res["min"] | 0.0f;
+    const float hi = res["max"] | 0.0f;
+    if (name[0]) ui::set_text(title_, name);
+    char info[96];
+    snprintf(info, sizeof(info), "min %.1f %s  /  max %.1f %s", lo, unit, hi, unit);
+    ui::set_text(status_, info);
+    JsonArrayConst pts = res["p"];
+    if (!chart_ || !series_ || pts.isNull() || pts.size() == 0) return;
+    const int n = static_cast<int>(pts.size() > 60 ? 60 : pts.size());
+    lv_chart_set_point_count(chart_, static_cast<uint32_t>(n));
+    const int y_lo = static_cast<int>(lo * 10.0f) - 1;
+    const int y_hi = static_cast<int>(hi * 10.0f) + 1;
+    lv_chart_set_range(chart_, LV_CHART_AXIS_PRIMARY_Y, y_lo, y_hi > y_lo ? y_hi : y_lo + 1);
+    for (int i = 0; i < n; ++i) {
+      if (pts[i].isNull()) {
+        lv_chart_set_value_by_id(chart_, series_, static_cast<uint32_t>(i), LV_CHART_POINT_NONE);
+      } else {
+        lv_chart_set_value_by_id(chart_, series_, static_cast<uint32_t>(i),
+                                 static_cast<int32_t>((pts[i] | 0.0f) * 10.0f));
+      }
+    }
+    lv_chart_refresh(chart_);
+  }
+
+ private:
+  void paint_buttons() {
+    b1h_.paint(hours_ == 1 ? theme::ACCENT : theme::BUTTON, hours_ == 1 ? theme::ON_ACCENT : theme::INK);
+    b24h_.paint(hours_ == 24 ? theme::ACCENT : theme::BUTTON, hours_ == 24 ? theme::ON_ACCENT : theme::INK);
+    b7d_.paint(hours_ == 168 ? theme::ACCENT : theme::BUTTON, hours_ == 168 ? theme::ON_ACCENT : theme::INK);
+  }
+  void request_history(int hours) {
+    hours_ = hours;
+    paint_buttons();
+    JsonDocument req;
+    req["ask"] = "hvac_drawer/history";
+    req["data"]["entity_id"] = entity_;
+    req["data"]["rev"] = rev_;
+    req["data"]["slot"] = slot_;
+    req["data"]["hours"] = hours;
+    req_id_ = tessera::send(plugin_, req.as<JsonObjectConst>());
+    ui::set_text(status_, req_id_ ? plugin_->text("trend_loading") : plugin_->text("trend_no_data"));
+  }
+  HvacDrawerPlugin *plugin_;
+  int slot_;
+  int hours_ = 24;
+  uint32_t req_id_ = 0;
+  char entity_[ENTITY_BYTES] = {};
+  char rev_[9] = {};
+  lv_obj_t *title_ = nullptr, *status_ = nullptr, *chart_ = nullptr;
+  lv_chart_series_t *series_ = nullptr;
+  PopupKey b1h_, b24h_, b7d_;
+};
+
 bool PictureView::tap(int x, int y) {
   const int index = hit_tap(doc_, map_, x, y, finger());
-  if (index < 0) return false;
-  if (!doc_.taps[index].confirm) {
-    sent(index, send_tap(entity_, doc_.rev, index));
+  if (index >= 0) {
+    if (!doc_.taps[index].confirm) {
+      sent(index, send_tap(entity_, doc_.rev, index));
+      return true;
+    }
+    HvacDrawerPlugin *plugin = plugin_;
+    const std::string entity = entity_, rev = doc_.rev, tname = doc_.taps[index].name;
+    const uint32_t question = plugin_->ask(this);
+    mark_question(index);
+    if (!tessera::show_popup(plugin_, [plugin, entity, rev, index, question, tname]() {
+          return new TapPopup(plugin, entity.c_str(), rev.c_str(), index, question, tname.c_str());
+        }))
+      plugin_->end_question(question);
     return true;
   }
-  HvacDrawerPlugin *plugin = plugin_;
-  const std::string entity = entity_, rev = doc_.rev;
-  // The area is framed while the question shows: it has no name to ask about.
-  const uint32_t question = plugin_->ask(this);
-  mark_question(index);
-  if (!tessera::show_popup(plugin_, [plugin, entity, rev, index, question]() {
-        return new TapPopup(plugin, entity.c_str(), rev.c_str(), index, question);
-      }))
-    plugin_->end_question(question);
-  return true;
+  // Check A bells for active alarm list (fmt 3).
+  int bell_ord = 0;
+  for (int i = 0; i < doc_.slot_count; ++i) {
+    if (doc_.slots[i].kind != 'A') continue;
+    const Rect r = rect(i);
+    if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) {
+      char lines[ALARM_RAW_BYTES] = {};
+      if (active_alarm_list(doc_, bell_ord, lines, sizeof(lines)) > 0) {
+        HvacDrawerPlugin *plugin = plugin_;
+        const std::string text = lines;
+        tessera::show_popup(plugin_, [plugin, text]() { return new AlarmListPopup(plugin, text.c_str()); });
+        return true;
+      }
+    }
+    ++bell_ord;
+  }
+  // Check V values with trend:1 (fmt 3) for trend popup.
+  for (int i = 0; i < doc_.slot_count; ++i) {
+    if (doc_.slots[i].kind != 'V' || !doc_.slots[i].has_trend) continue;
+    const Rect r = rect(i);
+    if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) {
+      HvacDrawerPlugin *plugin = plugin_;
+      const std::string entity = entity_, rev = doc_.rev;
+      tessera::show_popup(plugin_, [plugin, entity, rev, i]() {
+        return new TrendPopup(plugin, entity.c_str(), rev.c_str(), i);
+      });
+      return true;
+    }
+  }
+  return false;
 }
 
 class PictureTile : public tessera::Tile {

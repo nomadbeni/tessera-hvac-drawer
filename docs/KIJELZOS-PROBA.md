@@ -33,6 +33,9 @@ A Tessera a 400 ms-nál hosszabb érintést tartásnak veszi. Ha egy újrarajzol
 |---|---|---|---|
 | 2.1 | A képes csempén koppints egy megerősítést kérő elemre. Nyitott kérdés mellett válts sötétről világosra (és vissza). | A kérdés, a **Mégse** és a **Kapcsolás** gomb mindkét megjelenésben olvasható. A kérdéses elem keretben marad. | |
 | 2.2 | A régi sémacsempén (`confirm` be) nyisd meg a „Kapcsolod: …?” ablakot (`ConfirmPopup`), és válts megjelenést. | Írd fel, olvasható-e a kérdés. A korábbi átnézés szerint ennek az ablaknak nincs `on_theme()`-je, így olvashatatlanná válhat (ismert, régi hiba). | |
+| 3.1 | `fmt` 3: koppints egy megerősítést kérő `T` elemre, amelynek van neve. | A kérdésben megjelenik az elem neve („`<név>`: kapcsolod?”). | |
+| 3.2 | `fmt` 3: figyeld a trendjeles `V` értéket 10 perc változás után, majd koppints rá. | Megjelenik a `↑`/`↓` (vagy `^`/`v`) jel; koppintásra megnyílik a trend-ablak (`1ó` / `24ó` / `7n`) a grafikonnal. | |
+| 3.3 | `fmt` 3: aktív riasztásnál koppints az `A` harangra. | A felugró ablakban megjelennek az aktív riasztások nevei. | |
 | 2.3 | Témaváltás nyitott ablak nélkül, a képes csempén. | A kép a másik megjelenés képére vált; rövid ideig „Kép betöltése…” lehet, hibaüzenet nem villan fel. Az állapotjelek színe a témát követi. | |
 
 ## 3. Kép nélküli mód
