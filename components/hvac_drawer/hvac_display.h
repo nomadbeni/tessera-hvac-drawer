@@ -341,9 +341,11 @@ inline Issue load(const Input &in, char *scratch, size_t scratch_size, Doc &doc)
   if (in.fmt < 1 || in.fmt > FMT) return no(Issue::UNKNOWN_FMT);
   if (!valid_rev(in.rev)) return no(Issue::BAD_REV);
   std::memcpy(doc.rev, in.rev, 9);
-  if (in.fmt >= 2 && !valid_rev(in.p)) return no(Issue::BAD_REV);
-  doc.tinted = in.fmt >= 2;
-  std::memcpy(doc.pic, in.fmt >= 2 ? in.p : in.rev, 9);
+  const bool has_p = valid_rev(in.p);
+  if (in.fmt == 2 && !has_p) return no(Issue::BAD_REV);
+  if (in.fmt >= 3 && in.p && in.p[0] && !has_p) return no(Issue::BAD_REV);
+  doc.tinted = in.fmt >= 2 && has_p;
+  std::memcpy(doc.pic, doc.tinted ? in.p : in.rev, 9);
   if (valid_entity(in.alt)) std::snprintf(doc.alt, sizeof(doc.alt), "%s", in.alt);
   if (!in.has_n || in.n < 0 || in.n > MAX_SLOTS) return no(Issue::COUNT);
   Issue i = join(in.d, in.d_count, scratch, scratch_size < D_BYTES ? scratch_size : D_BYTES);
