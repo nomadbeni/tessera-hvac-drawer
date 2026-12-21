@@ -268,9 +268,9 @@ static void test_grammar() {
 
 static void test_capacity() {
   // The most the contract allows, every value as long as it may be: more than its 2400 bytes let through, and it fits.
-  std::string d = "1" + nn(1280) + nn(800), v, s;
+  std::string d = "2" + nn(1280) + nn(800), v, s;
   for (int i = 0; i < MAX_SLOTS; ++i) {
-    d += "V" + nn(i) + nn(i) + nn(90) + "2r";
+    d += "V" + nn(i) + nn(i) + nn(90) + "2r1";
     v += (i ? "|" : "") + std::string("123456789...").substr(0, 12);
     s += "r";
   }
@@ -619,7 +619,7 @@ static void test_files() {
   CHECK(tile != std::string::npos);
   const std::string part = manifest.substr(tile);
   CHECK(part.find("domains: [image]") != std::string::npos && part.find("pictures: 1") != std::string::npos);
-  CHECK(part.find("attributes: [fmt, rev, p, n, alt, d, v, s]") != std::string::npos);
+  CHECK(part.find("attributes: [fmt, rev, p, n, alt, d, v, s, t, tn, an, a]") != std::string::npos);
   CHECK(manifest.find("- hvac_drawer.tap\n") != std::string::npos);
   const int memory = std::atoi(part.c_str() + part.find("memory:") + 7);
   std::printf("test_display: estimated tile memory %d B (Doc %d B), manifest %d B\n", estimated_bytes(), int(sizeof(Doc)), memory);
