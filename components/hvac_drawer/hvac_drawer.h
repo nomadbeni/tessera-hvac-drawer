@@ -54,8 +54,21 @@ class HvacDrawerPlugin : public esphome::Component, public tessera::Plugin {
   void clear_trend_listener(const TrendListener *listener) {
     if (trend_listener_ == listener) trend_listener_ = nullptr;
   }
+  // Receives replies to tessera::send() (hvac_drawer/options) while SelectPopup is open.
+  class SelectListener {
+   public:
+    virtual void on_options(JsonObjectConst msg) = 0;
+
+   protected:
+    ~SelectListener() = default;
+  };
+  void set_select_listener(SelectListener *listener) { select_listener_ = listener; }
+  void clear_select_listener(const SelectListener *listener) {
+    if (select_listener_ == listener) select_listener_ = nullptr;
+  }
   void on_message(JsonObjectConst message) override {
     if (trend_listener_) trend_listener_->on_history(message);
+    if (select_listener_) select_listener_->on_options(message);
   }
 
  private:
@@ -64,6 +77,7 @@ class HvacDrawerPlugin : public esphome::Component, public tessera::Plugin {
   SentTap sent_tap_;
   Asker *asker_ = nullptr;
   TrendListener *trend_listener_ = nullptr;
+  SelectListener *select_listener_ = nullptr;
   uint32_t question_ = 0;
 
   // Tessera holds a tile's options to 1280 B (OPTIONS_BYTES); the defaults it fills in and ArduinoJson's own

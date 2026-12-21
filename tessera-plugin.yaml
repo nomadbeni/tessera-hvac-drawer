@@ -16,8 +16,10 @@ permissions:
   home_assistant_actions:
     - homeassistant.toggle
     - hvac_drawer.tap
+    - hvac_drawer.select
   ha_commands:
     - hvac_drawer/history
+    - hvac_drawer/options
 
 tiles:
   - id: schematic

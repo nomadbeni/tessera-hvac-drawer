@@ -99,7 +99,10 @@ Koordináta: a kép képpontja, bal felső sarok a 0,0; egész, 0–1280. A sorr
 
 ## 4. Érintés (`taps`)
 
-`{ "x", "y", "w", "h", "entity", "confirm", "name?" }`: téglalap, amelyre koppintva az integráció **csak** `homeassistant.toggle`-t hív az adott entitásra. Csak olyan elem kerülhet ide, amelynek a kártyán kifejezetten `toggle` a `tap_action`-je. Legkisebb méret 48×48 képpont. Megengedett entitástípusok: `switch`, `input_boolean`, `light`, `fan`, `valve`, `cover`, `climate`, `water_heater`, `humidifier`; mást (pl. zár, riasztóközpont, szkript) a kártya figyelmeztetéssel kihagy, az integráció `invalid_format` hibával elutasít. `confirm`: a kijelző rákérdez.
+`{ "x", "y", "w", "h", "entity", "confirm", "kind?", "name?" }`: téglalap, amelyre koppintva az integráció `homeassistant.toggle`-t hív (`kind: "toggle"`, alapértelmezett) vagy opcióválasztó ablakot nyit (`kind: "select"`, #52).
+- **`toggle`:** csak olyan elem kerülhet ide, amelynek a kártyán kifejezetten `toggle` a `tap_action`-je. Megengedett entitástípusok: `switch`, `input_boolean`, `light`, `fan`, `valve`, `cover`, `climate`, `water_heater`, `humidifier`; `confirm`: a kijelző rákérdez.
+- **`select`:** megengedett entitástípusok: `select`, `input_select` (a kártya `tap_action: none` kivételével automatikusan exportálja). A `d` rekordban a `confirm` jelző helyén `"2"` áll. A plugin koppintásra a `hvac_drawer/options` WS paranccsal lekéri az aktuális opciólistát (max. 12 elem), a kiválasztott opciót pedig `hvac_drawer.select` művelettel küldi (az integráció ellenőrzi a `rev`-et és hogy az opció szerepel-e az élő `options` listában).
+- Legkisebb méret 48×48 képpont. Mást (pl. zár, riasztóközpont, szkript) a kártya figyelmeztetéssel kihagy, az integráció `invalid_format` hibával elutasít.
 
 - **`name` (opcionális, `fmt` 3):** rövid elemnév, legfeljebb **24 bájt UTF-8**, vezérlőkarakter és `|` nélkül. A kártya a szimbólum `name` mezőjéből, ennek hiányában az entitás `friendly_name`-jéből tölti; a szerkesztőben felülírható. A Tessera `TapPopup` kérdése: „`<name>`: bekapcsolod?” (üres `name` esetén az eddigi általános kérdés).
 
@@ -149,7 +152,7 @@ rekord = "V" x:NN y:NN w:NN size:0|1|2 align:l|c|r [trend:0|1]
        | "P" x:NN y:NN w:NN
        | "F" x:NN y:NN dir:n|e|s|w
        | "A" x:NN y:NN
-       | "T" x:NN y:NN w:NN h:NN confirm:0|1      (a lista végén)
+       | "T" x:NN y:NN w:NN h:NN confirm:0|1|2    (a lista végén; 2 = select opcióválasztó)
 ```
 
 - Verziójegy: `"1"` = régi `fmt` 1/2 (nincs `trend` karakter a `V`-ben); `"2"` = `fmt` 3 (a `V` rekord végén mindig ott a `trend:0|1` karakter).
@@ -169,10 +172,12 @@ rekord = "V" x:NN y:NN w:NN size:0|1|2 align:l|c|r [trend:0|1]
 
 Elsőbbség: riasztás > nem elérhető > kézi üzem > szabály > alapértelmezett megjelenés. A `v` szövege: `V` a formázott érték, `P` egész százalék, `A` az aktív riasztások száma, `M` és `F` üres.
 
+Színezett képen (`fmt` ≥ 2 és van érvényes `p`, #55) a rutin állapotok (`r`, `x`, `0`, `h`, `c`, `d`, `i`, `o`, `z`) külön `M` jele elmarad, mert az ikon színe mutatja az állapotot (tulajdonosi kérés, kivétel az „állapotot nem csak szín jelezze” szabály alól). A kézi üzem (`m`), a hiba (`f`), a figyelmeztetés (`w`) és a nem elérhető (`u`) `M` jele színezett képen is megjelenik.
+
 ## 6. Frissítés
 
 - Állapotjel-változás: összevonva, legfeljebb 0,5 s késéssel. Csak számérték vagy trendjel változása: legfeljebb 5 másodpercenként.
-- Átszínezett kép: a változással együtt, de két kép között legalább 3 másodperc telik el; a jel addig is a friss állapotot mutatja.
+- Átszínezett kép: a változással együtt, de két kép között legalább 3 másodperc telik el; színezett képen az `m`/`f`/`w`/`u` jel addig is azonnal mutatja a friss állapotot (a rutin `r`/`x`/`0`… váltás a következő átszínezett képpel látszik).
 - Az attribútumok nem kerülnek a HA előzményeibe (`_unrecorded_attributes`).
 - Új `rev` csak akkor jelenik meg, amikor a képek már tárolva vannak.
 

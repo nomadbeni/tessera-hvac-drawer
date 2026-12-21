@@ -97,12 +97,14 @@ struct Slot {
 struct Tap {
   int16_t x = 0, y = 0, w = 0, h = 0;
   bool confirm = false;
+  bool is_select = false;        // d 'T' flag == '2' (select / input_select picker popup)
   char name[NAME_BYTES] = {};   // optional short name from `tn`
 };
 struct Doc {
   Issue issue = Issue::NO_ENTITY;
   int16_t width = 0, height = 0;
   uint8_t slot_count = 0, tap_count = 0;
+  bool tinted = false;          // true in fmt >= 2 when the picture itself carries state colours
   char rev[9] = {};
   char pic[9] = {};             // the picture's version: its own in fmt >= 2 (a new one for every state colour), else `rev`
   char alt[ENTITY_BYTES] = {};  // the light picture's entity, "" for none
@@ -291,7 +293,9 @@ inline Issue parse_description(const char *d, Doc &doc) {
       t.y = number();
       t.w = number();
       t.h = number();
-      t.confirm = one("01") == '1';
+      const char tc = one("012");
+      t.confirm = tc == '1';
+      t.is_select = tc == '2';
       if (!bad) ++doc.tap_count;
     } else {
       if (kind != 'V' && kind != 'M' && kind != 'P' && kind != 'F' && kind != 'A') return Issue::BAD_RECORD;
@@ -322,6 +326,7 @@ inline Issue parse_description(const char *d, Doc &doc) {
 inline Issue load(const Input &in, char *scratch, size_t scratch_size, Doc &doc) {
   auto no = [&doc](Issue i) { return doc.issue = i; };
   doc.alt[0] = '\0';  // a Doc used before keeps no light picture of another drawing
+  doc.tinted = false;
   if (!in.chosen) return no(Issue::NO_ENTITY);
   if (in.wait && in.wait[0]) {
     if (!std::strcmp(in.wait, "too_large")) return no(Issue::TOO_LARGE);
@@ -339,7 +344,8 @@ inline Issue load(const Input &in, char *scratch, size_t scratch_size, Doc &doc)
   const bool has_p = valid_rev(in.p);
   if (in.fmt == 2 && !has_p) return no(Issue::BAD_REV);
   if (in.fmt >= 3 && in.p && in.p[0] && !has_p) return no(Issue::BAD_REV);
-  std::memcpy(doc.pic, (in.fmt >= 2 && has_p) ? in.p : in.rev, 9);
+  doc.tinted = in.fmt >= 2 && has_p;
+  std::memcpy(doc.pic, doc.tinted ? in.p : in.rev, 9);
   if (valid_entity(in.alt)) std::snprintf(doc.alt, sizeof(doc.alt), "%s", in.alt);
   if (!in.has_n || in.n < 0 || in.n > MAX_SLOTS) return no(Issue::COUNT);
   Issue i = join(in.d, in.d_count, scratch, scratch_size < D_BYTES ? scratch_size : D_BYTES);

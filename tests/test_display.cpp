@@ -252,12 +252,17 @@ static void test_grammar() {
   CHECK(parse(head + " ") == Issue::BAD_RECORD);
   CHECK(parse(head + "\xC3\xA1") == Issue::BAD_RECORD);
   for (const char *r : {"V", "V0", "V01010", "V010101", "V0101013l", "V0101010x", "V0101010", "M010", "MA101", "M-101", "M01 1", "P0101",
-                        "F0101", "F0101x", "F0101N", "A01", "T01010101", "T010101012", "T0101010"})
+                        "F0101", "F0101x", "F0101N", "A01", "T01010101", "T010101013", "T0101010"})
     CHECK(parse(head + r) == Issue::BAD_FIELD);
   CHECK(parse(head + "M" + nn(1280) + nn(1280)) == Issue::NONE);
   CHECK(parse(head + "M" + nn(1281) + nn(0)) == Issue::BAD_COORD);
   CHECK(parse(head + "T" + nn(0) + nn(0) + nn(48) + nn(1295) + "0") == Issue::BAD_COORD);
   CHECK(parse(head + "T010101010M0101") == Issue::BAD_ORDER);
+  {
+    Doc sel;
+    CHECK(parse_description((head + "T010101012").c_str(), sel) == Issue::NONE);
+    CHECK(sel.tap_count == 1 && sel.taps[0].is_select && !sel.taps[0].confirm);
+  }
   std::string many = head, taps = head;
   for (int i = 0; i < MAX_SLOTS; ++i) many += "M0101";
   for (int i = 0; i < MAX_TAPS; ++i) taps += "T010101010";

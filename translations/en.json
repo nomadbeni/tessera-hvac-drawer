@@ -36,6 +36,9 @@
     "trend_1h": "1h",
     "trend_24h": "24h",
     "trend_7d": "7d",
+    "select_title": "Choose an option",
+    "select_loading": "Loading options...",
+    "select_no_options": "No options available.",
     "tap_sent": "Sent, waiting for the change...",
     "tap_not_sent": "Not sent: no connection to Home Assistant.",
     "tap_no_answer": "No change seen. If nothing switched: allow this device to perform Home Assistant actions (ESPHome integration)."
