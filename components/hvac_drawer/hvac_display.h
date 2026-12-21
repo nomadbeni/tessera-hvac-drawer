@@ -104,6 +104,7 @@ struct Doc {
   Issue issue = Issue::NO_ENTITY;
   int16_t width = 0, height = 0;
   uint8_t slot_count = 0, tap_count = 0;
+  bool tinted = false;          // true in fmt >= 2 when the picture itself carries state colours
   char rev[9] = {};
   char pic[9] = {};             // the picture's version: its own in fmt >= 2 (a new one for every state colour), else `rev`
   char alt[ENTITY_BYTES] = {};  // the light picture's entity, "" for none
@@ -325,6 +326,7 @@ inline Issue parse_description(const char *d, Doc &doc) {
 inline Issue load(const Input &in, char *scratch, size_t scratch_size, Doc &doc) {
   auto no = [&doc](Issue i) { return doc.issue = i; };
   doc.alt[0] = '\0';  // a Doc used before keeps no light picture of another drawing
+  doc.tinted = false;
   if (!in.chosen) return no(Issue::NO_ENTITY);
   if (in.wait && in.wait[0]) {
     if (!std::strcmp(in.wait, "too_large")) return no(Issue::TOO_LARGE);
@@ -342,7 +344,8 @@ inline Issue load(const Input &in, char *scratch, size_t scratch_size, Doc &doc)
   const bool has_p = valid_rev(in.p);
   if (in.fmt == 2 && !has_p) return no(Issue::BAD_REV);
   if (in.fmt >= 3 && in.p && in.p[0] && !has_p) return no(Issue::BAD_REV);
-  std::memcpy(doc.pic, (in.fmt >= 2 && has_p) ? in.p : in.rev, 9);
+  doc.tinted = in.fmt >= 2 && has_p;
+  std::memcpy(doc.pic, doc.tinted ? in.p : in.rev, 9);
   if (valid_entity(in.alt)) std::snprintf(doc.alt, sizeof(doc.alt), "%s", in.alt);
   if (!in.has_n || in.n < 0 || in.n > MAX_SLOTS) return no(Issue::COUNT);
   Issue i = join(in.d, in.d_count, scratch, scratch_size < D_BYTES ? scratch_size : D_BYTES);

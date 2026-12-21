@@ -663,7 +663,11 @@ class PictureView : private HvacDrawerPlugin::Asker {
       const Slot &s = doc_.slots[i];
       switch (s.kind) {
         case 'V': draw_value(pen, s, fits_[i], a); break;
-        case 'M': draw_mark(pen, *mark_for(s.state), ox + map_px(map_, s.x), oy + map_py(map_, s.y), metrics_.mark); break;
+        case 'M': {
+          const bool keep = !doc_.tinted || s.state == 'm' || s.state == 'f' || s.state == 'w' || s.state == 'u';
+          if (keep) draw_mark(pen, *mark_for(s.state), ox + map_px(map_, s.x), oy + map_py(map_, s.y), metrics_.mark);
+          break;
+        }
         case 'P': draw_bar(pen, s, a); break;
         case 'F': draw_arrow(pen, s, a); break;
         case 'A': draw_bell(pen, s, a); break;
