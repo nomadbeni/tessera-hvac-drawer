@@ -26,6 +26,7 @@
     "pic_unsupported": "This display shows no pictures: only the live values are drawn.",
     "pic_loading": "Loading the picture...",
     "pic_failed": "The picture did not come.",
+    "pic_old": "Old colours: the new picture did not come.",
     "pic_other_size": "Other size, send it again",
     "tap_question": "Switch the part you tapped?",
     "tap_sent": "Sent, waiting for the change...",

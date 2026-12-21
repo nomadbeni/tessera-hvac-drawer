@@ -547,6 +547,53 @@ static void test_marks() {
   CHECK(unit_px(16, 12) == 12 && unit_px(-16, 12) == -12 && unit_px(8, 12) == -unit_px(-8, 12));
 }
 
+// Issue #16: the badge that says the picture is not current, and never within the grace period.
+static void test_lag() {
+  Freshness f;
+  f.drawn = f.place = true;
+  CHECK(lag_of(f) == Lag::NONE);
+  // A newer version is on its way: quiet within the grace period, the clock after it.
+  f.behind = true;
+  f.behind_ms = PICTURE_GRACE_MS - 1;
+  CHECK(lag_of(f) == Lag::NONE);
+  f.behind_ms = PICTURE_GRACE_MS;
+  CHECK(lag_of(f) == Lag::OLD_PICTURE);
+  // No picture came at all: that badge, also before anything fell behind.
+  f.missing = true;
+  CHECK(lag_of(f) == Lag::NO_PICTURE);
+  f.behind = false;
+  f.behind_ms = 0;
+  CHECK(lag_of(f) == Lag::NO_PICTURE);
+  // A message instead of the drawing, or a screen without pictures (its own line says so): no badge.
+  Freshness g = f;
+  g.drawn = false;
+  CHECK(lag_of(g) == Lag::NONE);
+  g = f;
+  g.place = false;
+  CHECK(lag_of(g) == Lag::NONE);
+  g.behind = true;
+  g.behind_ms = 10 * PICTURE_GRACE_MS;
+  CHECK(lag_of(g) == Lag::NONE);
+
+  // Two badges of their own shape, hollow (quiet), each sign within the badge and unlike every state mark.
+  const Mark *old = lag_mark(Lag::OLD_PICTURE), *none = lag_mark(Lag::NO_PICTURE);
+  CHECK(lag_mark(Lag::NONE) == nullptr && old && none && old != none);
+  CHECK(old->badge != none->badge && old->hue == Hue::HOLLOW && none->hue == Hue::HOLLOW);
+  for (const Mark *m : {old, none}) {
+    CHECK(m->count > 0 && !m->text);
+    for (int i = 0; i < m->count; ++i)
+      for (int v : {m->prims[i].a, m->prims[i].b, m->prims[i].c, m->prims[i].d, m->prims[i].e, m->prims[i].f})
+        CHECK(v >= -14 && v <= 14);
+    for (const Mark &state : MARKS) CHECK(state.prims != m->prims);
+  }
+
+  // In the top right corner, wholly within the tile, for the smallest tile too.
+  for (int w : {MIN_SIDE, 480, MAX_SIDE}) {
+    const Rect r = lag_rect(w, 10, 4);
+    CHECK(r.x + r.w == w - 4 && r.y == 4 && r.w == 21 && r.h == 21 && r.x > w / 2);
+  }
+}
+
 static void test_files() {
   const std::string en = read_file("translations/en.json"), hu = read_file("translations/hu.json");
   const std::string manifest = read_file("tessera-plugin.yaml"), code = read_file("components/hvac_drawer/hvac_display.cpp");
@@ -591,6 +638,7 @@ int main() {
   test_layout();
   test_taps();
   test_marks();
+  test_lag();
   test_files();
   if (g_failures) {
     std::printf("test_display: %d of %d checks FAILED\n", g_failures, g_checks);
