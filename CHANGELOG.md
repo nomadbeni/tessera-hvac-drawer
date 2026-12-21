@@ -1,9 +1,5 @@
 # Changelog
 
-## Kiadatlan
-
-- Az utóellenőrzés (`docs/reviews/2026-12-21-pr19-20.md`) „késő »nincs kép« válasz” megjegyzése: a Tessera ilyen választ csak üres helyre ad, ezért a régi kép mellett nem jelenhet meg tévesen „Kép betöltése…” vagy „nincs kép” jel. Kód nem változott, csak a magyarázó megjegyzés; a kijelzős próba 6.3 pontja ezt is figyeli.
-
 ## 0.6.2
 
 - **Valódi kijelzőn még nincs kipróbálva.**
