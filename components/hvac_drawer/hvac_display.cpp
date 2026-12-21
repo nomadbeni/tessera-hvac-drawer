@@ -899,9 +899,13 @@ class TrendPopup : public tessera::Popup, public HvacDrawerPlugin::TrendListener
     lv_obj_set_size(status_, c.width, info_h);
     lv_obj_set_pos(status_, 0, by + key_h + gap);
     ui::set_text(status_, plugin_->text("trend_loading"));
+    const int plot_y = by + key_h + gap + info_h + ui::px(4);
+    const int avail_h = c.height - plot_y;
+    const int want_h = ui::mm(48);
+    const int plot_h = avail_h > 0 ? (avail_h < want_h ? avail_h : want_h) : ui::mm(12);
     plot_ = ui::block(c.parent, theme::CARD);
-    lv_obj_set_size(plot_, c.width, ui::mm(48));
-    lv_obj_set_pos(plot_, 0, by + key_h + gap + info_h + ui::px(4));
+    lv_obj_set_size(plot_, c.width, plot_h);
+    lv_obj_set_pos(plot_, 0, plot_y);
     lv_obj_set_style_border_color(plot_, ui::color(theme::MUTED), 0);
     lv_obj_set_style_border_width(plot_, 1, 0);
     lv_obj_add_event_cb(plot_, draw_plot_cb, LV_EVENT_DRAW_MAIN, this);
