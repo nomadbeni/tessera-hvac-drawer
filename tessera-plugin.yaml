@@ -16,6 +16,10 @@ permissions:
   home_assistant_actions:
     - homeassistant.toggle
     - hvac_drawer.tap
+    - hvac_drawer.select
+  ha_commands:
+    - hvac_drawer/history
+    - hvac_drawer/options
 
 tiles:
   - id: schematic
@@ -51,10 +55,10 @@ tiles:
     name: pic_tile_name
     icon: radiator
     sizes: { min: 2x2, max: 5x5, full: true }
-    memory: 8192  # becslés: 6006 B (hvac_display.h estimated_bytes(), tests/test_display.cpp) + tartalék
+    memory: 11264  # becslés: hvac_display.h estimated_bytes() (fmt 3 Doc: trend, tap név, riasztásnevek) + tartalék
     pictures: 1
     domains: [image]
-    attributes: [fmt, rev, p, n, alt, d, v, s]
+    attributes: [fmt, rev, p, n, alt, d, v, s, t, tn, an, a]
     has_attributes: [fmt, rev, d]
     example: pic_tile_example
 

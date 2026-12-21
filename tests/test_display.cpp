@@ -194,10 +194,10 @@ static void test_issues() {
   CHECK(with([](Attributes &a) { a.state = "unknown"; a.has_fmt = false; }) == Issue::UNAVAILABLE);
   CHECK(with([](Attributes &a) { a.state = "unknown"; }) == Issue::NONE);
   CHECK(with([](Attributes &a) { a.has_fmt = false; }) == Issue::NOT_OURS);
-  CHECK(with([](Attributes &a) { a.fmt = 3; }) == Issue::UNKNOWN_FMT);
+  CHECK(with([](Attributes &a) { a.fmt = 4; }) == Issue::UNKNOWN_FMT);
   CHECK(with([](Attributes &a) { a.fmt = -1; }) == Issue::UNKNOWN_FMT);
   // An unknown format is told before anything else of it is judged.
-  CHECK(with([](Attributes &a) { a.fmt = 3; a.d = {"?"}; a.rev = ""; }) == Issue::UNKNOWN_FMT);
+  CHECK(with([](Attributes &a) { a.fmt = 4; a.d = {"?"}; a.rev = ""; }) == Issue::UNKNOWN_FMT);
   CHECK(with([](Attributes &a) { a.fmt = 0; }) == Issue::UNKNOWN_FMT);
   // With state colours the picture has a version of its own.
   CHECK(with([](Attributes &a) { a.fmt = 2; a.p = "89abcdef"; }) == Issue::NONE);
@@ -244,7 +244,7 @@ static void test_grammar() {
   };
   const std::string head = "1" + nn(800) + nn(480);
   CHECK(parse(head) == Issue::NONE);
-  for (const std::string &d : {std::string(), std::string("1"), std::string("1m8d"), "2" + nn(800) + nn(480), "1" + nn(199) + nn(480),
+  for (const std::string &d : {std::string(), std::string("1"), std::string("1m8d"), "3" + nn(800) + nn(480), "1" + nn(199) + nn(480),
                                "1" + nn(800) + nn(1281), std::string("1M8dc"), std::string("1zzzz")})
     CHECK(parse(d) == Issue::BAD_HEADER);
   CHECK(parse(head + "X0101") == Issue::BAD_RECORD);
@@ -252,12 +252,17 @@ static void test_grammar() {
   CHECK(parse(head + " ") == Issue::BAD_RECORD);
   CHECK(parse(head + "\xC3\xA1") == Issue::BAD_RECORD);
   for (const char *r : {"V", "V0", "V01010", "V010101", "V0101013l", "V0101010x", "V0101010", "M010", "MA101", "M-101", "M01 1", "P0101",
-                        "F0101", "F0101x", "F0101N", "A01", "T01010101", "T010101012", "T0101010"})
+                        "F0101", "F0101x", "F0101N", "A01", "T01010101", "T010101013", "T0101010"})
     CHECK(parse(head + r) == Issue::BAD_FIELD);
   CHECK(parse(head + "M" + nn(1280) + nn(1280)) == Issue::NONE);
   CHECK(parse(head + "M" + nn(1281) + nn(0)) == Issue::BAD_COORD);
   CHECK(parse(head + "T" + nn(0) + nn(0) + nn(48) + nn(1295) + "0") == Issue::BAD_COORD);
   CHECK(parse(head + "T010101010M0101") == Issue::BAD_ORDER);
+  {
+    Doc sel;
+    CHECK(parse_description((head + "T010101012").c_str(), sel) == Issue::NONE);
+    CHECK(sel.tap_count == 1 && sel.taps[0].is_select && !sel.taps[0].confirm);
+  }
   std::string many = head, taps = head;
   for (int i = 0; i < MAX_SLOTS; ++i) many += "M0101";
   for (int i = 0; i < MAX_TAPS; ++i) taps += "T010101010";
@@ -268,9 +273,9 @@ static void test_grammar() {
 
 static void test_capacity() {
   // The most the contract allows, every value as long as it may be: more than its 2400 bytes let through, and it fits.
-  std::string d = "1" + nn(1280) + nn(800), v, s;
+  std::string d = "2" + nn(1280) + nn(800), v, s;
   for (int i = 0; i < MAX_SLOTS; ++i) {
-    d += "V" + nn(i) + nn(i) + nn(90) + "2r";
+    d += "V" + nn(i) + nn(i) + nn(90) + "2r1";
     v += (i ? "|" : "") + std::string("123456789...").substr(0, 12);
     s += "r";
   }
@@ -619,7 +624,7 @@ static void test_files() {
   CHECK(tile != std::string::npos);
   const std::string part = manifest.substr(tile);
   CHECK(part.find("domains: [image]") != std::string::npos && part.find("pictures: 1") != std::string::npos);
-  CHECK(part.find("attributes: [fmt, rev, p, n, alt, d, v, s]") != std::string::npos);
+  CHECK(part.find("attributes: [fmt, rev, p, n, alt, d, v, s, t, tn, an, a]") != std::string::npos);
   CHECK(manifest.find("- hvac_drawer.tap\n") != std::string::npos);
   const int memory = std::atoi(part.c_str() + part.find("memory:") + 7);
   std::printf("test_display: estimated tile memory %d B (Doc %d B), manifest %d B\n", estimated_bytes(), int(sizeof(Doc)), memory);
@@ -640,6 +645,15 @@ int main() {
   test_marks();
   test_lag();
   test_files();
+  {
+    // fmt 3 without `p` (untinted picture) must be accepted and fall back to rev.
+    Attributes a = sample();
+    a.fmt = 3;
+    a.p = nullptr;
+    const auto d = a.load_doc();
+    CHECK(d->issue == Issue::NONE);
+    CHECK(std::strcmp(d->pic, d->rev) == 0);
+  }
   if (g_failures) {
     std::printf("test_display: %d of %d checks FAILED\n", g_failures, g_checks);
     return EXIT_FAILURE;
