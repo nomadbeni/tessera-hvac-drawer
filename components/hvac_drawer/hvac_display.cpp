@@ -1032,6 +1032,7 @@ class SelectPopup : public tessera::Popup, public HvacDrawerPlugin::SelectListen
   void open(const tessera::PopupContext &c) override {
     parent_ = c.parent;
     width_ = c.width;
+    height_ = c.height;
     const int title_h = ui::line_height(Font::TITLE);
     title_ = ui::text(c.parent, Font::TITLE, theme::INK);
     lv_obj_set_size(title_, c.width - c.corner, title_h);
@@ -1076,26 +1077,37 @@ class SelectPopup : public tessera::Popup, public HvacDrawerPlugin::SelectListen
       return;
     }
     show(status_, false);
-    const int gap = ui::px(8), key_h = ui::mm(9);
-    const int cols = 2;
-    const int key_w = (width_ - gap) / cols;
     const int n = static_cast<int>(arr.size() > MAX_OPTS ? MAX_OPTS : arr.size());
     count_ = 0;
     for (int i = 0; i < n; ++i) {
       const char *opt = arr[i] | "";
-      if (!opt[0]) continue;
+      if (!opt[0] || std::strlen(opt) >= OPT_BYTES) continue;
       copy_str(opts_[count_], sizeof(opts_[count_]), opt);
-      const bool active = std::strcmp(opts_[count_], current_) == 0;
-      keys_[count_].make(parent_, active ? theme::ACCENT : theme::BUTTON,
-                         active ? theme::ON_ACCENT : theme::INK, opts_[count_]);
-      const int col = count_ % cols;
-      const int row = count_ / cols;
-      keys_[count_].place(col * (key_w + gap), top_y_ + row * (key_h + gap), key_w, key_h);
       ++count_;
     }
     if (!count_) {
       show(status_, true);
       ui::set_text(status_, plugin_->text("select_no_options"));
+      return;
+    }
+    const int cols = 2;
+    const int rows = (count_ + cols - 1) / cols;
+    const int avail_h = height_ - top_y_;
+    const int gap = (rows > 4 && avail_h > 0) ? ui::px(4) : ui::px(8);
+    const int want_h = ui::mm(9);
+    int key_h = want_h;
+    if (avail_h > 0 && rows > 0) {
+      const int fit_h = (avail_h - (rows - 1) * gap) / rows;
+      if (fit_h < key_h) key_h = fit_h > ui::mm(4) ? fit_h : (fit_h > 0 ? fit_h : ui::mm(4));
+    }
+    const int key_w = (width_ - gap) / cols;
+    for (int i = 0; i < count_; ++i) {
+      const bool active = std::strcmp(opts_[i], current_) == 0;
+      keys_[i].make(parent_, active ? theme::ACCENT : theme::BUTTON,
+                    active ? theme::ON_ACCENT : theme::INK, opts_[i]);
+      const int col = i % cols;
+      const int row = i / cols;
+      keys_[i].place(col * (key_w + gap), top_y_ + row * (key_h + gap), key_w, key_h);
     }
   }
   void on_tap() override {
@@ -1113,15 +1125,16 @@ class SelectPopup : public tessera::Popup, public HvacDrawerPlugin::SelectListen
 
  private:
   static constexpr int MAX_OPTS = 12;
+  static constexpr int OPT_BYTES = 64;
   HvacDrawerPlugin *plugin_;
   int index_;
   uint32_t req_id_ = 0;
-  int width_ = 0, top_y_ = 0, count_ = 0;
+  int width_ = 0, height_ = 0, top_y_ = 0, count_ = 0;
   char entity_[ENTITY_BYTES] = {};
   char rev_[9] = {};
   char name_[NAME_BYTES] = {};
-  char current_[40] = {};
-  char opts_[MAX_OPTS][40] = {};
+  char current_[OPT_BYTES] = {};
+  char opts_[MAX_OPTS][OPT_BYTES] = {};
   lv_obj_t *parent_ = nullptr, *title_ = nullptr, *status_ = nullptr;
   PopupKey keys_[MAX_OPTS];
   bool done_ = false;
