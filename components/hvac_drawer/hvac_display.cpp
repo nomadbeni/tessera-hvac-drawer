@@ -341,8 +341,12 @@ class PictureView : private HvacDrawerPlugin::Asker {
 
   void on_picture(lv_obj_t *place, PictureState state) {
     if (!place_ || place != place_ || doc_.issue != Issue::NONE) return;
+    // Tessera tells NONE and FAILED only for a place with no picture on it (checked in its plugin host): while the old
+    // picture stays after a change of `p` alone, a late "no picture" never comes here. So when one comes the place is
+    // empty, and forgetting `shown_pic_` below is right. If a later Tessera told it with the old picture still on, the
+    // view would say "loading" and then "no picture" over that picture: watch for it in docs/KIJELZOS-PROBA.md 6.3.
     if (state == PictureState::NONE && esphome::millis() - asked_ms_ < PICTURE_GRACE_MS) {
-      // Not yet said: tick() does when no picture comes in time. The one shown before may be gone already.
+      // Not yet said: tick() does when no picture comes in time. The one shown before is gone already (see above).
       none_seen_ = true;
       picture_ = Picture::WAITING;
     } else {

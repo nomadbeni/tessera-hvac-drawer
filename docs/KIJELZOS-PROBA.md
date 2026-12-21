@@ -69,7 +69,7 @@ A Tessera a kapcsolat elvesztéséről nem szól a pluginnak, ezért a plugin ez
 |---|---|---|---|
 | 6.1 | Megerősítő ablakban koppints gyorsan kétszer a **Kapcsolás** gombra. | A napló egyetlen `hvac_drawer.tap` műveletet mutat, az elem egyszer kapcsol. | |
 | 6.2 | Küldd el újra a rajzot úgy, hogy az elemek máshová kerüljenek, miközben egy elem keretben van. | A keret eltűnik, nem marad egy másik elem helyén. | |
-| 6.3 | Lassú hálózaton (vagy nagy képpel) kapcsolj egy gépet, hogy a kép újraszíneződjön. | Hibaüzenet nem villan fel; legfeljebb „Kép betöltése…”, és a régi kép az újig kint marad. | |
+| 6.3 | Lassú hálózaton (vagy nagy képpel) kapcsolj egy gépet, hogy a kép újraszíneződjön. | Hibaüzenet nem villan fel, és amíg a régi kép kint van, „Kép betöltése…” és áthúzott kép jelvény sem; a régi kép az újig kint marad, 10 másodperc után legfeljebb az óramutatós jelvény látszik. | |
 
 ## 7. A 0.6.2 sarokjele (nem friss kép)
 
