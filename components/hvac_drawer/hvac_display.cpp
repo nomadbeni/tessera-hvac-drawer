@@ -24,9 +24,6 @@ using tessera::Tone;
 constexpr const char *TAP_ACTION = "hvac_drawer.tap";
 constexpr uint32_t ANSWER_MS = 10000;  // Home Assistant's answer to a tap, and the integration's own half second
 constexpr uint32_t NOTE_MS = 8000;     // how long the line about a tap stays
-// How long "no picture" from the app is not yet said after a new address: the app asks again by itself (a slow host),
-// and the answer to the address before may come after the new one was asked for.
-constexpr uint32_t PICTURE_GRACE_MS = 10000;
 
 // The text sizes of the contract: 0 small, 1 medium, 2 large.
 constexpr Font SIZES[3] = {Font::BODY, Font::BODY_LARGE, Font::HEADLINE};
@@ -233,6 +230,7 @@ class PictureView : private HvacDrawerPlugin::Asker {
     metrics_.arrow = ui::px(9);
     metrics_.bar = ui::px(8);
     metrics_.pad = ui::px(4);
+    metrics_.badge = ui::px(10);
     for (int i = 0; i < 3; ++i) metrics_.line[i] = ui::line_height(SIZES[i]);
 
     if (entity_[0] && ui::pictures()) {
@@ -283,6 +281,7 @@ class PictureView : private HvacDrawerPlugin::Asker {
         // No old picture and no old value stays behind a message.
         if (place_) ui::set_picture(place_, "");
         picture_ = Picture::NONE;
+        shown_pic_[0] = '\0';
         show_issue();
       }
       return;
@@ -296,12 +295,14 @@ class PictureView : private HvacDrawerPlugin::Asker {
         // The elements belong to the new picture: the old one goes at once.
         if (place_) ui::set_picture(place_, "");
         picture_ = Picture::NONE;
+        shown_pic_[0] = '\0';
       }
       show_issue();
       ask_picture();
       for (int i = 0; i < doc_.slot_count; ++i) fit(i);
       lv_obj_invalidate(layer_);
       place_layer();
+      show_lag();
       write_strip();
       return;
     }
@@ -309,6 +310,7 @@ class PictureView : private HvacDrawerPlugin::Asker {
       // The same drawing with other state colours: the old picture stays until the new one is here.
       std::memcpy(doc_.pic, next.pic, sizeof(doc_.pic));
       ask_picture(picture_ == Picture::SHOWN);
+      show_lag();
     }
     change_to(next);
   }
@@ -323,6 +325,7 @@ class PictureView : private HvacDrawerPlugin::Asker {
     if (note_key_ && now - note_ms_ >= NOTE_MS) note_key_ = nullptr;
     if (picture_ == Picture::WAITING && none_seen_ && now - asked_ms_ >= PICTURE_GRACE_MS) picture_ = Picture::MISSING;
     place_layer();
+    show_lag();
     write_strip();
   }
 
@@ -345,7 +348,11 @@ class PictureView : private HvacDrawerPlugin::Asker {
     } else {
       picture_ = state == PictureState::SHOWN ? Picture::SHOWN : state == PictureState::NONE ? Picture::MISSING : Picture::FAILED;
     }
+    // The app tells of the place's last address only: what shows now is the picture of the version asked for last.
+    if (picture_ == Picture::SHOWN) std::memcpy(shown_pic_, asked_pic_, sizeof(shown_pic_));
+    else shown_pic_[0] = '\0';
     place_layer();
+    show_lag();
     write_strip();
   }
 
@@ -459,6 +466,9 @@ class PictureView : private HvacDrawerPlugin::Asker {
     url_ = url;
     asked_ms_ = esphome::millis();
     none_seen_ = false;
+    // The picture on the glass falls behind with the first version after its own; a later one does not start it again.
+    if (shown_pic_[0] && !std::strcmp(shown_pic_, asked_pic_) && std::strcmp(shown_pic_, doc_.pic) != 0) behind_ms_ = asked_ms_;
+    std::memcpy(asked_pic_, doc_.pic, sizeof(asked_pic_));
     if (!quiet) picture_ = Picture::WAITING;
     ui::set_picture(place_, url, tessera::Fit::CONTAIN);
   }
@@ -520,6 +530,21 @@ class PictureView : private HvacDrawerPlugin::Asker {
     lv_obj_set_pos(size_text_, 0, top < 0 ? 0 : top);
   }
 
+  // The badge in the corner when the picture is not current; it changes only after the grace period, so a picture that
+  // comes in time never makes it flash up.
+  void show_lag() {
+    Freshness f;
+    f.drawn = doc_.issue == Issue::NONE;
+    f.place = place_ != nullptr;
+    f.missing = picture_ == Picture::MISSING || picture_ == Picture::FAILED;
+    f.behind = shown_pic_[0] && std::strcmp(shown_pic_, doc_.pic) != 0;
+    f.behind_ms = f.behind ? esphome::millis() - behind_ms_ : 0;
+    const Lag lag = lag_of(f);
+    if (lag == lag_) return;
+    lag_ = lag;
+    touch(lag_rect(width_, metrics_.badge, ui::px(4)));
+  }
+
   void note(const char *key) {
     note_key_ = key;
     note_ms_ = esphome::millis();
@@ -534,6 +559,7 @@ class PictureView : private HvacDrawerPlugin::Asker {
     else if (!ui::pictures()) words = plugin_->text("pic_unsupported");
     else if (picture_ == Picture::WAITING) words = plugin_->text("pic_loading");
     else if (picture_ == Picture::MISSING || picture_ == Picture::FAILED) words = plugin_->text("pic_failed");
+    else if (lag_ == Lag::OLD_PICTURE) words = plugin_->text("pic_old");
     else if (note_size_ && (doc_.width != width_ || doc_.height != height_)) {
       char sizes[64];
       snprintf(sizes, sizeof(sizes), ui::covers("×", Font::BODY) ? ": %d×%d -> %d×%d" : ": %dx%d -> %dx%d", doc_.width,
@@ -628,6 +654,10 @@ class PictureView : private HvacDrawerPlugin::Asker {
       const Rect r = tap_rect(map_, doc_.taps[tap], finger());
       pen.outline(area_of(ox + r.x, oy + r.y, r.w, r.h), ui::color(theme::ACCENT), ui::px(3), ui::px(6));
     }
+    if (const Mark *badge = lag_mark(lag_)) {
+      const Rect r = lag_rect(width_, metrics_.badge, ui::px(4));
+      draw_mark(pen, *badge, ox + r.x + metrics_.badge, oy + r.y + metrics_.badge, metrics_.badge);
+    }
   }
 
   void draw_value(const Pen &pen, const Slot &s, const TextFit &f, const lv_area_t &a) const {
@@ -694,6 +724,10 @@ class PictureView : private HvacDrawerPlugin::Asker {
   Mapping map_;
   const char *note_key_ = nullptr;
   uint32_t note_ms_ = 0, pending_ms_ = 0, seen_tap_ = 0, asked_ms_ = 0;
+  uint32_t behind_ms_ = 0;  // when the picture on the glass fell behind the data's version
+  char asked_pic_[9] = {};  // the version of the address asked for last
+  char shown_pic_[9] = {};  // the version of the picture on the glass, "" for none
+  Lag lag_ = Lag::NONE;     // what the badge in the corner says
   int asking_ = -1;   // the tap area the popup asks about
   int pending_ = -1;  // the tap area that was sent and has no answer yet
   Picture picture_ = Picture::NONE;

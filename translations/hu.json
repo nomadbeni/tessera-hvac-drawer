@@ -26,6 +26,7 @@
     "pic_unsupported": "Ez a kijelző nem mutat képet: csak az élő értékek látszanak.",
     "pic_loading": "Kép betöltése...",
     "pic_failed": "A kép nem érkezett meg.",
+    "pic_old": "Régi színek: az új kép nem érkezett meg.",
     "pic_other_size": "Más méret, küldd el újra",
     "tap_question": "Kapcsolod a megérintett elemet?",
     "tap_sent": "Elküldve, várakozás a változásra...",

@@ -438,6 +438,7 @@ struct Metrics {
   int arrow = 9;               // an arrow from its middle to its tip
   int bar = 8;                 // a position bar's height
   int pad = 4;                 // beside a value's text
+  int badge = 10;              // the radius of the badge in the corner that says the picture is not current
 };
 // What a value's text takes: filled in when it changes (measuring is slow).
 struct TextFit {
@@ -632,6 +633,14 @@ inline constexpr Mark BELL_RINGS = mark_of('A', Badge::SQUARE, Hue::ALERT, BELL)
 
 inline constexpr Mark MINI_WARNING = mark_of('w', Badge::TRIANGLE, Hue::BUSY, WARNING_MINI);
 
+// The badges of a picture that is not current (Lag): hollow, so they stay quiet beside the state marks, and each of its
+// own shape. A clock: the picture is older than the values. A frame with a picture struck through: there is none.
+inline constexpr Prim CLOCK_SIGN[] = {{Op::DISC, 0, 0, 2, 0, 0, 0}, {Op::LINE, 0, 0, 0, -9, 0, 0}, {Op::LINE, 0, 0, 7, 4, 0, 0}};
+inline constexpr Prim NO_PICTURE_SIGN[] = {{Op::TRI, -10, 8, -3, -3, 4, 8}, {Op::DISC, 6, -5, 2, 0, 0, 0},
+                                           {Op::LINE, -10, 10, 10, -10, 0, 0}};
+inline constexpr Mark LAG_OLD = mark_of('-', Badge::CIRCLE, Hue::HOLLOW, CLOCK_SIGN);
+inline constexpr Mark LAG_NONE = mark_of('-', Badge::SQUARE, Hue::HOLLOW, NO_PICTURE_SIGN);
+
 // The mark of a state; nullptr for '-'. A character the contract does not name is shown as not known, never as nothing.
 inline const Mark *mark_for(char state) {
   if (state == '-') return nullptr;
@@ -645,6 +654,39 @@ inline const Mark *mark_for(char state) {
 
 // A 16th of `radius`, rounded, for a number of a Prim.
 constexpr int unit_px(int v, int radius) { return (v * radius + (v < 0 ? -8 : 8)) / 16; }
+
+// ---- Whether the picture is current ----
+
+// How long a picture may be on its way before the view says so: the app asks again by itself (a slow host), and the
+// answer to the address before may come after the new one was asked for. Within it nothing flashes up.
+static constexpr uint32_t PICTURE_GRACE_MS = 10000;
+
+// What may be out of date on the glass while the values are drawn (docs/DISPLAY.md 7). A message instead of the drawing
+// (an entity that is unavailable, no data) leaves no old picture and no old value behind, so it needs none of these.
+enum class Lag : uint8_t {
+  NONE,
+  OLD_PICTURE,  // the picture shows the state colours of an older version (`p`): the new one has not come in time
+  NO_PICTURE,   // no picture came at all: the values stand on the card's colour
+};
+struct Freshness {
+  bool drawn = false;     // the description is drawn, no message instead
+  bool place = false;     // the screen shows pictures and the view has a place for one
+  bool missing = false;   // the app said there is no picture, or it failed (said after the grace period)
+  bool behind = false;    // the picture on the glass is of another version than the data's
+  uint32_t behind_ms = 0; // for how long: from the first newer version, not from the last one asked for
+};
+constexpr Lag lag_of(const Freshness &f) {
+  if (!f.drawn || !f.place) return Lag::NONE;
+  if (f.missing) return Lag::NO_PICTURE;
+  return f.behind && f.behind_ms >= PICTURE_GRACE_MS ? Lag::OLD_PICTURE : Lag::NONE;
+}
+
+// The badge in the tile's top right corner, `inset` from its edges, for a badge of radius `r`.
+constexpr Rect lag_rect(int tile_w, int r, int inset) { return {tile_w - inset - (2 * r + 1), inset, 2 * r + 1, 2 * r + 1}; }
+// Its badge; nullptr for none.
+inline const Mark *lag_mark(Lag lag) {
+  return lag == Lag::OLD_PICTURE ? &LAG_OLD : lag == Lag::NO_PICTURE ? &LAG_NONE : nullptr;
+}
 
 // ---- Changes on the glass ----
 

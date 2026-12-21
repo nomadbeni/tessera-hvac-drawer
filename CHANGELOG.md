@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.2
+
+- **Valódi kijelzőn még nincs kipróbálva.**
+- **Nem friss kép jelzése** a képes csempén és a teljes képernyős nézetben (#16): ha a gépek színe egy régebbi képről látszik, mert az új kép (`p`) 10 másodperc alatt sem érkezett meg, a jobb felső sarokban kis üreges kör jelenik meg óramutatókkal, alul pedig a „Régi színek: az új kép nem érkezett meg.” sor. Ha a kép egyáltalán nem jött meg, üreges négyzet áthúzott képpel (a „A kép nem érkezett meg.” sor mellett, amely egy koppintás üzenete mögé kerülhet). A jelek alakban is különböznek, témaszerepekkel rajzolódnak, és nem takarják el a rajzot. A rendes, időben megérkező képcsere nem villant jelet: a 10 másodperc a régi kép első lemaradásától számít, nem minden újabb színezéstől. Új `rev` esetén a régi kép eddig is azonnal eltűnt, nem entitás esetén pedig üzenet áll a rajz helyén, ezért ezekhez nem kell jel. A kapcsolat megszakadását a plugin nem látja (a Tessera erről nem szól a pluginnak); ezt a kijelzős próba ellenőrzi.
+- Új ellenőrzőlista az első valódi kijelzős próbához: `docs/KIJELZOS-PROBA.md` (rövid koppintás és hosszú nyomás, témaváltás nyitott ablakkal, kép nélküli mód, Wi-Fi megszakadás, memória- és veremcsúcs, a 0.6.1 javításai és az új jelek).
+- Új egységtesztek a jel döntési szabályára, alakjára és helyére.
+
 ## 0.6.1
 
 - **Valódi kijelzőn még nincs kipróbálva.**

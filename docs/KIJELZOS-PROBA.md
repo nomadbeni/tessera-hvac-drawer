@@ -1,0 +1,88 @@
+# Ellenőrzőlista az első valódi kijelzős próbához
+
+A plugin eddig csak egységtesztekben, a hivatalos plugin-ellenőrzőben, firmware-fordításban és PC-s előnézetben futott. Ez a lista az első valódi ESP32/Tessera próbához készült (#16). Minden pontnál: mit kell csinálni, mi a várt eredmény, és hova kerül, ami történt. Az eredmény oszlopba elég az „OK”, vagy röviden, mi történt helyette (képernyőkép, naplósor).
+
+## Előkészítés
+
+| | |
+|---|---|
+| Kijelző (tábla, kijelzőméret) | |
+| Tessera változat (app és core) | |
+| Plugin változat | |
+| HVAC Drawer integráció és kártya változata | |
+| Dátum, próbát végezte | |
+
+- A kijelzőn legyen egy **Gépészeti rajz (kép)** csempe kiválasztott képentitással, legalább egy kapcsolható (`T`) elemmel megerősítés nélkül és eggyel megerősítéssel, valamint egy **Gépészeti séma (régebbi módszer)** csempe `confirm` bekapcsolva.
+- Legyen nyitva az ESPHome napló (`esphome logs`), hogy a kiküldött műveletek és a hibák látszódjanak.
+- A Home Assistantban az ESPHome integrációban engedélyezve van, hogy az eszköz Home Assistant műveleteket hajtson végre.
+
+## 1. Rövid koppintás és hosszú nyomás a teljes méretű csempén
+
+A Tessera a 400 ms-nál hosszabb érintést tartásnak veszi. Ha egy újrarajzolás közel ennyi ideig tart, a rövid koppintás is tartásnak számíthat, és nem történik semmi.
+
+| # | Teendő | Várt eredmény | Eredmény |
+|---|---|---|---|
+| 1.1 | Állítsd a képes csempét teljes oldalméretre (`full`). Koppints röviden (kb. 100 ms) egy kapcsolható elemre, tízszer egymás után, néhány másodperc szünettel. | Mind a tíz koppintás kapcsol: keret jelenik meg, a napló mutatja a `hvac_drawer.tap` műveletet, alul „Elküldve…” sor. | |
+| 1.2 | Ugyanez akkor, amikor a rajz épp frissül (pl. egy érték változik, vagy közben megjelenést váltasz). | Nincs elveszett koppintás. Ha van, írd fel, hányból hány veszett el. | |
+| 1.3 | Nyomd hosszan (legalább 1 s) ugyanazt az elemet. | A Tessera saját tartási viselkedése történik; a plugin **nem** kapcsol. | |
+| 1.4 | Kisebb csempén koppints a rajz üres részére. | Megnyílik a teljes képernyős nézet. Teljes méretű csempén nem nyílik semmi. | |
+
+## 2. Témaváltás nyitott ablakkal
+
+| # | Teendő | Várt eredmény | Eredmény |
+|---|---|---|---|
+| 2.1 | A képes csempén koppints egy megerősítést kérő elemre. Nyitott kérdés mellett válts sötétről világosra (és vissza). | A kérdés, a **Mégse** és a **Kapcsolás** gomb mindkét megjelenésben olvasható. A kérdéses elem keretben marad. | |
+| 2.2 | A régi sémacsempén (`confirm` be) nyisd meg a „Kapcsolod: …?” ablakot (`ConfirmPopup`), és válts megjelenést. | Írd fel, olvasható-e a kérdés. A korábbi átnézés szerint ennek az ablaknak nincs `on_theme()`-je, így olvashatatlanná válhat (ismert, régi hiba). | |
+| 2.3 | Témaváltás nyitott ablak nélkül, a képes csempén. | A kép a másik megjelenés képére vált; rövid ideig „Kép betöltése…” lehet, hibaüzenet nem villan fel. Az állapotjelek színe a témát követi. | |
+
+## 3. Kép nélküli mód
+
+| # | Teendő | Várt eredmény | Eredmény |
+|---|---|---|---|
+| 3.1 | Olyan kijelzőn vagy beállítással, ahol a Tessera nem mutat képet (`ui::pictures()` hamis). | Alul: „Ez a kijelző nem mutat képet: csak az élő értékek látszanak.” Az élő elemek a csempe színén látszanak. Sarokjel nincs. | |
+| 3.2 | Hibás kép: töröld vagy rontsd el a képet a Home Assistantban (vagy adj meg nem létező entitást a világos képnek), majd frissítsd az oldalt. | 10 másodpercig „Kép betöltése…”, utána „A kép nem érkezett meg.”, a jobb felső sarokban **üreges négyzet áthúzott képpel**. Az értékek közben is frissülnek. | |
+| 3.3 | Állítsd vissza a képet. | A kép megjelenik, a sarokjel és az alsó sor eltűnik. | |
+
+## 4. Wi-Fi megszakadás és visszatérés
+
+A Tessera a kapcsolat elvesztéséről nem szól a pluginnak, ezért a plugin ezt magától nem jelzi. Ez a pont azt nézi, mit lát ilyenkor a felhasználó.
+
+| # | Teendő | Várt eredmény | Eredmény |
+|---|---|---|---|
+| 4.1 | Kapcsold ki a Wi-Fi hozzáférési pontot (vagy vidd el a kijelzőt a hatótávon kívülre) 1–2 percre. | Írd fel, mit mutat a Tessera (saját jelzés a kapcsolatról?), és a csempe értékei állva maradnak-e. | |
+| 4.2 | Kapcsolat nélkül koppints egy kapcsolható elemre. | „Nem ment el: nincs kapcsolat a Home Assistanttal.” vagy 10 s után „Nem látszik változás…”. A kijelző nem fagy le. | |
+| 4.3 | Kapcsold vissza a Wi-Fit. | Az értékek és állapotok magukra frissülnek, a kép visszajön, hibaüzenet nem marad kint. Írd fel, mennyi idő alatt. | |
+| 4.4 | Indítsd újra a Home Assistantot, amíg a kijelző fut. | Közben „A kiválasztott entitás nem érhető el…” vagy „Várakozás a Home Assistantra...” lehet; utána magától helyreáll. | |
+
+## 5. Memória- és veremcsúcs
+
+| # | Teendő | Várt eredmény | Eredmény |
+|---|---|---|---|
+| 5.1 | Indítás után, a képes csempével kint, olvasd ki a szabad belső és PSRAM memóriát (ESPHome `debug` komponens, vagy a Tessera saját kiírása). | Mért érték: | |
+| 5.2 | Lapozz oda-vissza 20-szor a csempe oldala és egy másik oldal között, nyisd meg és zárd be 20-szor a teljes képernyős nézetet. | A szabad memória nem fogy folyamatosan (legfeljebb néhány száz bájt eltérés). | |
+| 5.3 | 120 élő elemes, 40 érintési területes rajz (a legnagyobb megengedett). | Kirajzol, nincs újraindulás. A manifest becslése 8192 B; írd fel a tényleges csúcsot. | |
+| 5.4 | A veremcsúcs (a Tessera feladatának legkisebb szabad verme, `uxTaskGetStackHighWaterMark`) a fenti próbák után. A régi sémacsempe harangjánál 13 vagy több egyidejű riasztással is. | Mért érték, és hogy maradt-e tartalék: | |
+
+## 6. A 0.6.1 javításai
+
+| # | Teendő | Várt eredmény | Eredmény |
+|---|---|---|---|
+| 6.1 | Megerősítő ablakban koppints gyorsan kétszer a **Kapcsolás** gombra. | A napló egyetlen `hvac_drawer.tap` műveletet mutat, az elem egyszer kapcsol. | |
+| 6.2 | Küldd el újra a rajzot úgy, hogy az elemek máshová kerüljenek, miközben egy elem keretben van. | A keret eltűnik, nem marad egy másik elem helyén. | |
+| 6.3 | Lassú hálózaton (vagy nagy képpel) kapcsolj egy gépet, hogy a kép újraszíneződjön. | Hibaüzenet nem villan fel; legfeljebb „Kép betöltése…”, és a régi kép az újig kint marad. | |
+
+## 7. A 0.6.2 sarokjele (nem friss kép)
+
+| # | Teendő | Várt eredmény | Eredmény |
+|---|---|---|---|
+| 7.1 | Rendes üzemben kapcsolgass egy gépet, hogy a kép többször újraszíneződjön. | Sarokjel **nem** jelenik meg, nem villan. | |
+| 7.2 | Kapcsolj egy gépet, és közben akadályozd meg, hogy az új kép megérkezzen (pl. az integráció leállítása a kép előállítása után, vagy a képkérés tiltása). | 10 másodperc után a jobb felső sarokban **üreges kör óramutatókkal**, alul „Régi színek: az új kép nem érkezett meg.” Az állapotjelek és értékek közben a friss állapotot mutatják. | |
+| 7.3 | Engedd meg ismét a képet. | Az új kép megjelenik, a jel és a sor eltűnik. | |
+| 7.4 | Nézd meg a jelet mindkét megjelenésben és a teljes képernyős nézetben is. | Olvasható, kicsi, nem takar el értéket; alakjáról is felismerhető. | |
+
+## Összegzés
+
+| | |
+|---|---|
+| Talált hibák (issue számmal) | |
+| Ami nem volt kipróbálható | |
