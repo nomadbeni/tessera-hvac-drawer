@@ -669,6 +669,16 @@ static void test_glyphs() {
   CHECK(glyph_scale_px(GLYPH_HALF, 10) <= 5 && glyph_scale_px(GLYPH_HALF, 1) >= 0);
 }
 
+// The keys of a question stand below the popup's round close key on every glass: a tap on it never switches.
+static void test_question() {
+  for (int line = 10; line <= 60; ++line)
+    for (int key = 20; key <= 160; ++key) {
+      const int height = question_height(line, key);
+      CHECK(height >= key && height >= 2 * line && (height == key || height == 2 * line));
+      CHECK(!in_rect(300, key - 1, 200, height + 1, 180, 40));
+    }
+}
+
 static void test_position() {
   // Issue #6: the valve and damper categories show a position; current_position first, then a state in percent.
   CHECK(symbol_has_position("v2") && symbol_has_position("v3") && symbol_has_position("dm"));
@@ -869,6 +879,8 @@ int main() {
   test_states();
   std::printf("-- test_glyphs\n");
   test_glyphs();
+  std::printf("-- test_question\n");
+  test_question();
   std::printf("-- test_position\n");
   test_position();
   std::printf("-- test_flow_dash\n");

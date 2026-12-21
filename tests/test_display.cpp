@@ -1,0 +1,540 @@
+// Unit tests for components/hvac_drawer/hvac_display.h (no ESPHome, no LVGL): the attributes of docs/DISPLAY.md.
+// Build: g++ -std=c++17 -Wall -Wextra -Werror tests/test_display.cpp -o test_display
+// Run from the repository root (it reads the manifest, the translations and the code).
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <memory>
+#include <random>
+#include <set>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "../components/hvac_drawer/hvac_display.h"
+
+using namespace hvac_drawer::display;
+
+static int g_failures = 0;
+static int g_checks = 0;
+
+#define CHECK(cond)                                                \
+  do {                                                             \
+    ++g_checks;                                                    \
+    if (!(cond)) {                                                 \
+      ++g_failures;                                                \
+      std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);  \
+    }                                                              \
+  } while (0)
+
+// ---- Building attributes as the integration does ----
+
+static std::string nn(int v) {
+  const char *digits = "0123456789abcdefghijklmnopqrstuvwxyz";
+  return {digits[v / 36], digits[v % 36]};
+}
+
+// Pieces of at most 48 bytes that cut no UTF-8 character.
+static std::vector<std::string> chunks(const std::string &text) {
+  std::vector<std::string> out;
+  for (size_t at = 0; at < text.size();) {
+    size_t end = at + PIECE_BYTES;
+    if (end >= text.size()) end = text.size();
+    else while ((static_cast<uint8_t>(text[end]) & 0xC0) == 0x80) --end;
+    out.push_back(text.substr(at, end - at));
+    at = end;
+  }
+  return out;
+}
+
+struct Attributes {
+  bool chosen = true;
+  const char *wait = nullptr;
+  const char *state = "2026-12-20T10:00:00+00:00";
+  bool has_fmt = true;
+  int fmt = 1;
+  std::string rev = "0123abcd", alt = "image.hvac_kazanhaz_vilagos";
+  int n = 0;
+  std::vector<std::string> d, v, s;
+
+  // Loads with a scratch and a Doc of exactly the sizes the tile has, so a sanitizer sees any step beside them.
+  std::unique_ptr<Doc> load_doc() const {
+    auto pieces = [](const std::vector<std::string> &list) {
+      std::vector<const char *> out;
+      for (const auto &p : list) out.push_back(p.c_str());
+      return out;
+    };
+    const auto pd = pieces(d), pv = pieces(v), ps = pieces(s);
+    Input in;
+    in.chosen = chosen;
+    in.wait = wait;
+    in.state = state;
+    in.has_fmt = has_fmt;
+    in.fmt = fmt;
+    in.rev = rev.c_str();
+    in.alt = alt.c_str();
+    in.has_n = true;
+    in.n = n;
+    in.d = pd.data();
+    in.v = pv.data();
+    in.s = ps.data();
+    in.d_count = static_cast<int>(pd.size());
+    in.v_count = static_cast<int>(pv.size());
+    in.s_count = static_cast<int>(ps.size());
+    std::unique_ptr<char[]> scratch(new char[V_BYTES]);
+    std::unique_ptr<Doc> doc(new Doc());
+    const Issue issue = load(in, scratch.get(), V_BYTES, *doc);
+    CHECK(issue == doc->issue);
+    return doc;
+  }
+  Issue issue() const { return load_doc()->issue; }
+};
+
+static Attributes make(const std::string &d, int n, const std::string &v, const std::string &s) {
+  Attributes a;
+  a.n = n;
+  a.d = chunks(d);
+  a.v = chunks(v);
+  a.s = chunks(s);
+  return a;
+}
+
+// One element of each kind and two tap areas, on a 1228x685 picture.
+static Attributes sample() {
+  return make("1" + nn(1228) + nn(685) + "V" + nn(100) + nn(50) + nn(90) + "1l" + "M" + nn(300) + nn(200) + "P" + nn(10) +
+                  nn(20) + nn(60) + "F" + nn(1227) + nn(71) + "w" + "A" + nn(600) + nn(400) + "T" + nn(280) + nn(180) + nn(48) +
+                  nn(48) + "1" + "T" + nn(320) + nn(180) + nn(60) + nn(60) + "0",
+              5, "48,6 °C||35||2", "-r-rf");
+}
+
+static std::string read_file(const char *path) {
+  std::ifstream f(path, std::ios::binary);
+  std::stringstream s;
+  s << f.rdbuf();
+  return s.str();
+}
+
+// ---- Tests ----
+
+static void test_sample() {
+  const auto doc = sample().load_doc();
+  CHECK(doc->issue == Issue::NONE);
+  CHECK(doc->width == 1228 && doc->height == 685);
+  CHECK(doc->slot_count == 5 && doc->tap_count == 2);
+  const Slot *s = doc->slots;
+  CHECK(s[0].kind == 'V' && s[0].x == 100 && s[0].y == 50 && s[0].w == 90 && s[0].size == 1 && s[0].opt == 'l');
+  CHECK(!std::strcmp(s[0].text, "48,6 °C") && s[0].state == '-');
+  CHECK(s[1].kind == 'M' && s[1].x == 300 && s[1].state == 'r' && !s[1].text[0]);
+  CHECK(s[2].kind == 'P' && s[2].w == 60 && !std::strcmp(s[2].text, "35"));
+  CHECK(s[3].kind == 'F' && s[3].x == 1227 && s[3].opt == 'w');
+  CHECK(s[4].kind == 'A' && !std::strcmp(s[4].text, "2") && s[4].state == 'f');
+  CHECK(doc->taps[0].confirm && !doc->taps[1].confirm && doc->taps[1].x == 320 && doc->taps[1].h == 60);
+  CHECK(!std::strcmp(doc->rev, "0123abcd"));
+
+  char url[ENTITY_BYTES + 40];
+  CHECK(picture_url(*doc, "image.hvac_kazanhaz", true, url, sizeof(url)));
+  CHECK(!std::strcmp(url, "/api/image_proxy/image.hvac_kazanhaz?v=0123abcd"));
+  CHECK(picture_url(*doc, "image.hvac_kazanhaz", false, url, sizeof(url)));
+  CHECK(!std::strcmp(url, "/api/image_proxy/image.hvac_kazanhaz_vilagos?v=0123abcd"));
+  CHECK(!picture_url(*doc, "image.a/../b", true, url, sizeof(url)) && !url[0]);
+  char tiny[20];
+  CHECK(!picture_url(*doc, "image.hvac_kazanhaz", true, tiny, sizeof(tiny)) && !tiny[0]);
+
+  // Without a light picture the dark one shows in both looks; so it does when `alt` is no entity.
+  for (const char *alt : {"", "image", "image.x?y", "image..x", ".x", "x."}) {
+    Attributes a = sample();
+    a.alt = alt;
+    const auto one = a.load_doc();
+    CHECK(one->issue == Issue::NONE && !one->alt[0]);
+    CHECK(picture_url(*one, "image.hvac_kazanhaz", false, url, sizeof(url)) && std::strstr(url, "hvac_kazanhaz?v="));
+  }
+}
+
+static void test_issues() {
+  auto with = [](auto change) {
+    Attributes a = sample();
+    change(a);
+    return a.issue();
+  };
+  CHECK(with([](Attributes &a) { a.chosen = false; }) == Issue::NO_ENTITY);
+  CHECK(with([](Attributes &a) { a.state = nullptr; }) == Issue::WAITING);
+  CHECK(with([](Attributes &a) { a.wait = "asking"; }) == Issue::WAITING);
+  CHECK(with([](Attributes &a) { a.wait = "too_large"; }) == Issue::TOO_LARGE);
+  CHECK(with([](Attributes &a) { a.wait = "wrong_entity"; }) == Issue::NOT_OURS);
+  CHECK(with([](Attributes &a) { a.state = "unavailable"; }) == Issue::UNAVAILABLE);
+  CHECK(with([](Attributes &a) { a.state = "unknown"; a.has_fmt = false; }) == Issue::UNAVAILABLE);
+  CHECK(with([](Attributes &a) { a.state = "unknown"; }) == Issue::NONE);
+  CHECK(with([](Attributes &a) { a.has_fmt = false; }) == Issue::NOT_OURS);
+  CHECK(with([](Attributes &a) { a.fmt = 2; }) == Issue::UNKNOWN_FMT);
+  CHECK(with([](Attributes &a) { a.fmt = -1; }) == Issue::UNKNOWN_FMT);
+  // An unknown format is told before anything else of it is judged.
+  CHECK(with([](Attributes &a) { a.fmt = 2; a.d = {"?"}; a.rev = ""; }) == Issue::UNKNOWN_FMT);
+  for (const char *rev : {"", "0123abc", "0123abcde", "0123ABCD", "0123abc/", "../../.."})
+    CHECK(with([rev](Attributes &a) { a.rev = rev; }) == Issue::BAD_REV);
+  for (int n : {-1, 0, 4, 6, 121, 1 << 30}) CHECK(with([n](Attributes &a) { a.n = n; }) == Issue::COUNT);
+  CHECK(with([](Attributes &a) { a.v = {"48,6 °C||35|"}; }) == Issue::COUNT);
+  CHECK(with([](Attributes &a) { a.v = {"48,6 °C||35||2|"}; }) == Issue::COUNT);
+  CHECK(with([](Attributes &a) { a.v = {}; }) == Issue::COUNT);
+  CHECK(with([](Attributes &a) { a.s = {"-r-r"}; }) == Issue::COUNT);
+  CHECK(with([](Attributes &a) { a.s = {"-r-rff"}; }) == Issue::COUNT);
+  CHECK(with([](Attributes &a) { a.s = {}; }) == Issue::COUNT);
+  CHECK(with([](Attributes &a) { a.s.assign(10, std::string(48, '-')); }) == Issue::COUNT);
+  CHECK(with([](Attributes &a) { a.v.push_back(std::string(49, 'x')); }) == Issue::BAD_PIECE);
+  CHECK(with([](Attributes &a) { a.v.assign(60, std::string(48, 'x')); }) == Issue::TOO_LONG);
+  CHECK(with([](Attributes &a) { a.v.assign(MAX_PIECES + 1, "x"); }) == Issue::TOO_LONG);
+
+  // An attribute that is no list, and a piece that is no text.
+  std::unique_ptr<Doc> doc(new Doc());
+  char scratch[V_BYTES];
+  Input in;
+  in.chosen = true;
+  in.state = "x";
+  in.has_fmt = true;
+  in.fmt = 1;
+  in.rev = "00000000";
+  in.has_n = true;
+  in.d_count = -1;
+  CHECK(load(in, scratch, sizeof(scratch), *doc) == Issue::BAD_PIECE);
+  const char *none[1] = {nullptr};
+  in.d = none;
+  in.d_count = 1;
+  CHECK(load(in, scratch, sizeof(scratch), *doc) == Issue::BAD_PIECE);
+  in.has_n = false;
+  CHECK(load(in, scratch, sizeof(scratch), *doc) == Issue::COUNT);
+}
+
+static void test_grammar() {
+  auto parse = [](const std::string &d) {
+    std::unique_ptr<Doc> doc(new Doc());
+    return parse_description(d.c_str(), *doc);
+  };
+  const std::string head = "1" + nn(800) + nn(480);
+  CHECK(parse(head) == Issue::NONE);
+  for (const std::string &d : {std::string(), std::string("1"), std::string("1m8d"), "2" + nn(800) + nn(480), "1" + nn(199) + nn(480),
+                               "1" + nn(800) + nn(1281), std::string("1M8dc"), std::string("1zzzz")})
+    CHECK(parse(d) == Issue::BAD_HEADER);
+  CHECK(parse(head + "X0101") == Issue::BAD_RECORD);
+  CHECK(parse(head + "m0101") == Issue::BAD_RECORD);
+  CHECK(parse(head + " ") == Issue::BAD_RECORD);
+  CHECK(parse(head + "\xC3\xA1") == Issue::BAD_RECORD);
+  for (const char *r : {"V", "V0", "V01010", "V010101", "V0101013l", "V0101010x", "V0101010", "M010", "MA101", "M-101", "M01 1", "P0101",
+                        "F0101", "F0101x", "F0101N", "A01", "T01010101", "T010101012", "T0101010"})
+    CHECK(parse(head + r) == Issue::BAD_FIELD);
+  CHECK(parse(head + "M" + nn(1280) + nn(1280)) == Issue::NONE);
+  CHECK(parse(head + "M" + nn(1281) + nn(0)) == Issue::BAD_COORD);
+  CHECK(parse(head + "T" + nn(0) + nn(0) + nn(48) + nn(1295) + "0") == Issue::BAD_COORD);
+  CHECK(parse(head + "T010101010M0101") == Issue::BAD_ORDER);
+  std::string many = head, taps = head;
+  for (int i = 0; i < MAX_SLOTS; ++i) many += "M0101";
+  for (int i = 0; i < MAX_TAPS; ++i) taps += "T010101010";
+  CHECK(parse(many) == Issue::NONE && parse(many + "M0101") == Issue::TOO_MANY);
+  CHECK(parse(taps) == Issue::NONE && parse(taps + "T010101010") == Issue::TOO_MANY);
+  CHECK(base36("zz") == 1295 && base36("00") == 0 && base36("0") == -1 && base36("") == -1 && base36("0Z") == -1);
+}
+
+static void test_capacity() {
+  // The most the contract allows, every value as long as it may be: more than its 2400 bytes let through, and it fits.
+  std::string d = "1" + nn(1280) + nn(800), v, s;
+  for (int i = 0; i < MAX_SLOTS; ++i) {
+    d += "V" + nn(i) + nn(i) + nn(90) + "2r";
+    v += (i ? "|" : "") + std::string("123456789...").substr(0, 12);
+    s += "r";
+  }
+  for (int i = 0; i < MAX_TAPS; ++i) d += "T" + nn(i) + nn(i) + nn(48) + nn(48) + "1";
+  CHECK(d.size() + 1 == D_BYTES);
+  const auto doc = make(d, MAX_SLOTS, v, s).load_doc();
+  CHECK(doc->issue == Issue::NONE && doc->slot_count == MAX_SLOTS && doc->tap_count == MAX_TAPS);
+  CHECK(!std::strcmp(doc->slots[MAX_SLOTS - 1].text, "123456789...") && doc->slots[MAX_SLOTS - 1].state == 'r');
+  CHECK(make(d + "T010101010", MAX_SLOTS, v, s).issue() == Issue::TOO_LONG);
+  CHECK(make("1" + nn(200) + nn(200), 0, "", "").issue() == Issue::NONE);
+  CHECK(make("1" + nn(200) + nn(200), 0, "x", "").issue() == Issue::COUNT);
+  CHECK(make("1" + nn(200) + nn(200) + "V0101010l", 1, "", "-").issue() == Issue::NONE);
+}
+
+static std::string copied(const std::string &from, size_t size = TEXT_BYTES) {
+  std::unique_ptr<char[]> out(new char[size]);
+  copy_text(out.get(), size, from.data(), from.data() + from.size());
+  return out.get();
+}
+
+static void test_text() {
+  CHECK(copied("48,6 °C") == "48,6 °C");
+  CHECK(copied("lassú fe…") == "lassú fe…");
+  CHECK(copied("123456789012345") == "123456789012345");      // 15 bytes: just fits
+  CHECK(copied("1234567890123456") == "123456789012…");       // one more: whole characters and the dots
+  CHECK(copied("🔥🔥🔥🔥") == "🔥🔥🔥…");
+  CHECK(copied("áááááááá") == "áááááá…");
+  CHECK(copied("a\tb\x01" "c\x7F") == "a b c ");
+  CHECK(copied("\xC3") == "?" && copied("a\xC3") == "a?" && copied("\xC3" "a") == "?a");
+  CHECK(copied("\xB0" "C") == "?C" && copied("\xFF\xFE") == "??");
+  CHECK(copied("\xE2\x80") == "??" && copied("\xF0\x9F\x94") == "???");
+  CHECK(copied("\xC0\x80") == "??" && copied("\xED\xA0\x80") == "???" && copied("\xF4\x90\x80\x80") == "????");
+  CHECK(copied("abcdef", 4) == "…" || copied("abcdef", 4) == "abc" || copied("abcdef", 4) == "");
+  CHECK(copied("abc", 1).empty());
+  // A character cut by the "|" of the next text is broken, never joined with it.
+  Slot slots[2];
+  CHECK(split_texts("\xC2|\xB0", 2, slots) && !std::strcmp(slots[0].text, "?") && !std::strcmp(slots[1].text, "?"));
+  CHECK(whole("35", 100) == 35 && whole("0", 100) == 0 && whole("250", 100) == 100);
+  for (const char *t : {"", "-1", "3,5", " 3", "12345678901234", "x"}) CHECK(whole(t, 100) == -1);
+}
+
+// Any bytes at all: nothing may be read or written beside its place (run it with -fsanitize=address,undefined), and
+// whatever is accepted keeps its promises.
+static void test_noise() {
+  std::mt19937 random(20261220);
+  auto pick = [&random](int most) { return static_cast<int>(random() % static_cast<unsigned>(most + 1)); };
+  const Attributes good = sample();
+  int accepted = 0;
+  for (int round = 0; round < 60000; ++round) {
+    Attributes a = good;
+    if (round % 3 == 0) {
+      a.n = pick(130) - 2;
+      for (auto *list : {&a.d, &a.v, &a.s}) {
+        list->assign(static_cast<size_t>(pick(5)), "");
+        for (auto &piece : *list)
+          for (int k = pick(52); k > 0; --k) piece += static_cast<char>(1 + pick(254));
+      }
+    } else {
+      for (int k = 1 + pick(2); k > 0; --k) {
+        auto &list = round % 2 ? a.d : pick(1) ? a.v : a.s;
+        std::string &piece = list[static_cast<size_t>(pick(static_cast<int>(list.size()) - 1))];
+        const size_t at = static_cast<size_t>(pick(static_cast<int>(piece.size())));
+        switch (pick(2)) {
+          case 0: piece.insert(at, 1, "0123zVMPFATlcr|-\xC3\xB0"[pick(17)]); break;
+          case 1: if (at < piece.size()) piece.erase(at, 1); break;
+          default: if (at < piece.size()) piece[at] = static_cast<char>(1 + pick(254)); break;
+        }
+      }
+    }
+    const auto doc = a.load_doc();
+    if (doc->issue != Issue::NONE) continue;
+    ++accepted;
+    const int w = 60 + pick(1400), h = 60 + pick(900);
+    const Mapping m = contain({0, 0, w, h}, doc->width, doc->height);
+    const Metrics k;
+    bool ok = doc->slot_count == a.n && doc->slot_count <= MAX_SLOTS && doc->tap_count <= MAX_TAPS;
+    for (int i = 0; i < doc->slot_count; ++i) {
+      const Slot &s = doc->slots[i];
+      ok = ok && std::memchr(s.text, 0, TEXT_BYTES);
+      for (const char *p = s.text; *p && ok;) {
+        const int len = utf8_len(p);
+        ok = len > 0;
+        p += len;
+      }
+      const TextFit f = fit_text(s, map_len(m, s.w), k, [](const char *t, int font) { return int(std::strlen(t)) * (7 + 2 * font); });
+      const Rect r = slot_rect(m, s, f, k, w, h);
+      ok = ok && r.w >= 0 && r.w < 4000 && r.h >= 0 && r.h < 100 && r.x > -100 && r.y > -100 && r.x < w + 100 && r.y < h + 100;
+      ok = ok && (s.kind != 'P' || bar_fill(s, r.w) <= r.w) && (s.state == '-' || mark_for(s.state));
+    }
+    const int hit = hit_tap(*doc, m, pick(w), pick(h), 40);
+    CHECK(ok && hit < doc->tap_count);
+  }
+  std::printf("test_display: %d of 60000 damaged inputs were still valid\n", accepted);
+  CHECK(accepted > 100);
+}
+
+static void test_mapping() {
+  constexpr Mapping same_size = contain({0, 0, 1228, 685}, 1228, 685);
+  static_assert(same_size.at.x == 0 && same_size.at.y == 0 && same_size.at.w == 1228 && same_size.at.h == 685, "1:1");
+  bool exact = true;
+  for (int v = 0; v <= 1228; ++v) exact = exact && map_px(same_size, v) == v;
+  for (int v = 0; v <= 685; ++v) exact = exact && map_py(same_size, v) == v;
+  CHECK(exact);
+  const Mapping wide = contain({0, 0, 1000, 400}, 800, 400), tall = contain({10, 20, 400, 1000}, 800, 400);
+  CHECK(wide.at.x == 100 && wide.at.y == 0 && wide.at.w == 800 && wide.at.h == 400);
+  CHECK(tall.at.x == 10 && tall.at.w == 400 && tall.at.h == 200 && tall.at.y == 420);
+  CHECK(map_px(tall, 800) == 410 && map_py(tall, 400) == 620 && map_len(tall, 100) == 50);
+  CHECK(contain({0, 0, 0, 10}, 800, 400).at.empty() && contain({0, 0, 10, 10}, 0, 400).at.empty());
+  CHECK(same(wide, wide) && !same(wide, tall));
+}
+
+static Slot slot(char kind, int x, int y, int w, char opt, char state, const char *text, int size = 0) {
+  Slot s;
+  s.kind = kind;
+  s.x = static_cast<int16_t>(x);
+  s.y = static_cast<int16_t>(y);
+  s.w = static_cast<int16_t>(w);
+  s.opt = opt;
+  s.state = state;
+  s.size = static_cast<uint8_t>(size);
+  std::snprintf(s.text, sizeof(s.text), "%s", text);
+  return s;
+}
+
+static void test_layout() {
+  const Mapping m = contain({0, 0, 800, 400}, 800, 400);
+  const Metrics k;  // a small letter is 8 wide here, each size 2 more
+  auto measure = [](const char *t, int font) { return static_cast<int>(std::strlen(t)) * (8 + 2 * font); };
+  auto rect_of = [&](const Slot &s) { return slot_rect(m, s, fit_text(s, s.w, k, measure), k, 800, 400); };
+
+  Rect r = rect_of(slot('V', 100, 50, 80, 'l', '-', "12345"));
+  CHECK(r.x == 100 - k.pad && r.w == 40 + 2 * k.pad && r.y == 49 && r.h == k.line[0] + 2);
+  r = rect_of(slot('V', 100, 50, 80, 'r', '-', "12345"));
+  CHECK(r.x + r.w - k.pad == 180);
+  r = rect_of(slot('V', 100, 50, 80, 'c', '-', "12345"));
+  CHECK(r.x + r.w / 2 == 140);
+  // A value with a state has its mark in front of the text.
+  r = rect_of(slot('V', 100, 50, 80, 'l', 'f', "12345"));
+  CHECK(r.w == 40 + 2 * k.pad + 2 * k.mini + k.pad);
+  CHECK(rect_of(slot('V', 100, 50, 80, 'l', '-', "")).empty());
+  // Only an alarm has a ground of its own. Whatever the state, the mark and the text stay within the area that is drawn
+  // again when the value changes, so nothing of an older one is left.
+  for (char state : std::string("-rxfwmuhcdi0oz"))
+    for (char align : {'l', 'c', 'r'})
+      for (const char *text : {"", "1", "12345", "123456789012"}) {
+        const Slot s = slot('V', 300, 50, 80, align, state, text);
+        CHECK(value_framed(s) == (state == 'f'));
+        const Rect a = rect_of(s);
+        if (a.empty()) continue;
+        const int text_from = k.pad + lead(s, k), text_to = text_from + fit_text(s, s.w, k, measure).width + 2;
+        CHECK(text_to <= a.w + (text[0] ? 0 : k.pad) && k.line[0] <= a.h);
+        if (value_marked(s)) CHECK(k.pad + 2 * k.mini + 1 <= a.w && 2 * k.mini + 1 <= a.h);
+      }
+  CHECK(!value_framed(slot('M', 0, 0, 0, 0, 'f', "")));
+  CHECK(!rect_of(slot('V', 100, 50, 80, 'l', 'u', "")).empty());
+  // A text too wide steps down, then grows over its width rather than losing a digit; it stays in the tile.
+  TextFit f = fit_text(slot('V', 0, 0, 45, 'l', '-', "12345", 2), 45, k, measure);
+  CHECK(f.font == 0 && f.width == 40);
+  f = fit_text(slot('V', 0, 0, 55, 'l', '-', "12345", 2), 55, k, measure);
+  CHECK(f.font == 1 && f.width == 50);
+  f = fit_text(slot('V', 0, 0, 10, 'l', '-', "12345", 2), 10, k, measure);
+  CHECK(f.font == 0 && f.width == 40);
+  for (char align : {'l', 'c', 'r'})
+    for (int x : {0, 795})
+      for (int y : {0, 399}) {
+        r = rect_of(slot('V', x, y, 5, align, 'r', "123456789012"));
+        CHECK(r.x >= 0 && r.y >= 0 && r.x + r.w <= 800 && r.y + r.h <= 400);
+      }
+  // What shows nothing takes no room; what lies beside the picture is not drawn.
+  CHECK(rect_of(slot('M', 100, 100, 0, 0, '-', "")).empty());
+  for (char state : std::string("xuh-")) CHECK(rect_of(slot('F', 100, 100, 0, 'e', state, "")).empty());
+  r = rect_of(slot('F', 100, 100, 0, 'e', 'r', ""));
+  CHECK(r.x + k.arrow == 100 && r.y + k.arrow == 100 && r.w == 2 * k.arrow + 1);
+  CHECK(rect_of(slot('M', 801, 100, 0, 0, 'r', "")).empty() && rect_of(slot('M', 100, 401, 0, 0, 'r', "")).empty());
+  CHECK(!rect_of(slot('M', 800, 400, 0, 0, 'r', "")).empty());
+  // A bell is always there; it is wider with a count.
+  CHECK(rect_of(slot('A', 100, 100, 0, 0, '-', "0")).w == 2 * k.mark + 1);
+  CHECK(rect_of(slot('A', 100, 100, 0, 0, 'f', "3")).w > 2 * k.mark + 1);
+
+  CHECK(bar_fill(slot('P', 0, 0, 50, 0, '-', "0"), 50) == 0 && bar_fill(slot('P', 0, 0, 50, 0, '-', "100"), 50) == 50);
+  CHECK(bar_fill(slot('P', 0, 0, 50, 0, '-', "50"), 50) == 25);
+  CHECK(bar_fill(slot('P', 0, 0, 50, 0, '-', "1"), 20) == 1 && bar_fill(slot('P', 0, 0, 50, 0, '-', "99"), 20) == 19);
+  CHECK(bar_fill(slot('P', 0, 0, 50, 0, 'u', "50"), 50) == -1 && bar_fill(slot('P', 0, 0, 50, 0, '-', ""), 50) == -1);
+}
+
+static void test_taps() {
+  const auto doc = sample().load_doc();  // areas: 280,180 48x48 (asks first) and 320,180 60x60
+  const Mapping m = contain({0, 0, 1228, 685}, 1228, 685);
+  CHECK(hit_tap(*doc, m, 290, 190, 40) == 0 && hit_tap(*doc, m, 370, 230, 40) == 1);
+  CHECK(hit_tap(*doc, m, 280, 180, 40) == 0 && hit_tap(*doc, m, 279, 190, 40) == -1 && hit_tap(*doc, m, 380, 190, 40) == -1);
+  CHECK(hit_tap(*doc, m, 322, 204, 40) == 0 && hit_tap(*doc, m, 327, 215, 40) == 1);  // in both: the nearer middle
+  CHECK(hit_tap(*doc, m, -1, -1, 40) == -1);
+  // At a quarter of the size an area is 12 px: a finger still finds it.
+  const Mapping small = contain({0, 0, 307, 171}, 1228, 685);
+  CHECK(hit_tap(*doc, small, 76 - 12, 51, 40) == 0 && hit_tap(*doc, small, 76 - 30, 51, 40) == -1);
+  Doc bad = *doc;
+  bad.issue = Issue::COUNT;
+  CHECK(hit_tap(bad, m, 290, 190, 40) == -1);
+  Doc away = *doc;
+  away.taps[0].x = 1230;
+  CHECK(hit_tap(away, m, 1235, 190, 40) == -1);
+
+  CHECK(same_layout(*doc, *doc) && !same_layout(*doc, away));
+  Doc moved = *doc;
+  moved.slots[4].y = 1;
+  CHECK(!same_layout(*doc, moved));
+
+  // A tap sent from a popup is framed on its own drawing only.
+  CHECK(same_drawing(*doc, "image.a", "image.a", "0123abcd") && !same_drawing(*doc, "image.a", "image.b", "0123abcd"));
+  CHECK(!same_drawing(*doc, "image.a", "image.a", "0123abce") && !same_drawing(bad, "image.a", "image.a", "0123abcd"));
+
+  // What may be the answer to a tap.
+  CHECK(answers_tap(slot('M', 0, 0, 0, 0, 'x', ""), slot('M', 0, 0, 0, 0, 'r', "")));
+  CHECK(!answers_tap(slot('V', 0, 0, 9, 'l', '-', "21,5"), slot('V', 0, 0, 9, 'l', '-', "21,6")));
+  CHECK(!answers_tap(slot('V', 0, 0, 9, 'l', '-', "1"), slot('V', 0, 0, 9, 'l', '-', "-1")));
+  CHECK(answers_tap(slot('V', 0, 0, 9, 'l', '-', "Ki"), slot('V', 0, 0, 9, 'l', '-', "Be")));
+  CHECK(!answers_tap(slot('P', 0, 0, 9, 0, '-', "1"), slot('P', 0, 0, 9, 0, '-', "2")));
+}
+
+static void test_marks() {
+  // Every state of the contract has a mark, and no two have the same sign: never by colour alone.
+  const std::string states = "rxfwmuhcdi0oz";
+  CHECK(MARK_COUNT == static_cast<int>(states.size()));
+  std::set<std::string> signs;
+  for (char state : states) {
+    const Mark *m = mark_for(state);
+    CHECK(m && m->state == state && (m->count > 0 || m->text));
+    if (!m) continue;
+    std::string sign = m->text ? m->text : "";
+    for (int i = 0; i < m->count; ++i) {
+      const Prim &p = m->prims[i];
+      sign += std::to_string(int(p.op));
+      for (int v : {p.a, p.b, p.c, p.d, p.e, p.f}) sign += "," + std::to_string(v);
+      // Within the badge (an arc's d and e are angles).
+      for (int v : {p.a, p.b, p.c}) CHECK(v >= -14 && v <= 14);
+      if (p.op != Op::ARC)
+        for (int v : {p.d, p.e, p.f}) CHECK(v >= -14 && v <= 14);
+    }
+    CHECK(signs.insert(sign).second);
+    CHECK(state_known(state));
+  }
+  CHECK(mark_for('-') == nullptr && state_known('-') && !state_known('q'));
+  CHECK(mark_for('q') == mark_for('u') && mark_for('\xC3') == mark_for('u'));
+  CHECK(mark_for('f')->badge != mark_for('w')->badge && mark_for('f')->badge != mark_for('h')->badge);
+  CHECK(unit_px(16, 12) == 12 && unit_px(-16, 12) == -12 && unit_px(8, 12) == -unit_px(-8, 12));
+}
+
+static void test_files() {
+  const std::string en = read_file("translations/en.json"), hu = read_file("translations/hu.json");
+  const std::string manifest = read_file("tessera-plugin.yaml"), code = read_file("components/hvac_drawer/hvac_display.cpp");
+  CHECK(!en.empty() && !hu.empty() && !manifest.empty() && !code.empty());
+  auto in_both = [&](const std::string &key) {
+    const std::string quoted = "\"" + key + "\":";
+    const bool found = en.find(quoted) != std::string::npos && hu.find(quoted) != std::string::npos;
+    if (!found) std::printf("missing text: %s\n", key.c_str());
+    CHECK(found);
+  };
+  for (int i = int(Issue::NO_ENTITY); i <= int(Issue::TOO_MANY); ++i) {
+    in_both(issue_key(Issue(i)));
+    CHECK((std::string(issue_key(Issue(i))) == "pic_bad_data") == (issue_code(Issue(i))[0] != '\0'));
+  }
+  // Every key the code names: the quoted words that start with pic_ or tap_.
+  int keys = 0;
+  for (const char *start : {"\"pic_", "\"tap_"})
+    for (size_t at = code.find(start); at != std::string::npos; at = code.find(start, at + 1), ++keys)
+      in_both(code.substr(at + 1, code.find('"', at + 1) - at - 1));
+  CHECK(keys > 8);
+
+  const size_t tile = manifest.find("- id: picture\n");
+  CHECK(tile != std::string::npos);
+  const std::string part = manifest.substr(tile);
+  CHECK(part.find("domains: [image]") != std::string::npos && part.find("pictures: 1") != std::string::npos);
+  CHECK(part.find("attributes: [fmt, rev, n, alt, d, v, s]") != std::string::npos);
+  CHECK(manifest.find("- hvac_drawer.tap\n") != std::string::npos);
+  const int memory = std::atoi(part.c_str() + part.find("memory:") + 7);
+  std::printf("test_display: estimated tile memory %d B (Doc %d B), manifest %d B\n", estimated_bytes(), int(sizeof(Doc)), memory);
+  CHECK(memory >= estimated_bytes() && memory <= 16384);
+}
+
+int main() {
+  std::setvbuf(stdout, nullptr, _IONBF, 0);
+  test_sample();
+  test_issues();
+  test_grammar();
+  test_capacity();
+  test_text();
+  test_noise();
+  test_mapping();
+  test_layout();
+  test_taps();
+  test_marks();
+  test_files();
+  if (g_failures) {
+    std::printf("test_display: %d of %d checks FAILED\n", g_failures, g_checks);
+    return EXIT_FAILURE;
+  }
+  std::printf("test_display: all %d checks passed\n", g_checks);
+  return EXIT_SUCCESS;
+}

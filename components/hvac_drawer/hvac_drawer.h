@@ -18,7 +18,37 @@ class HvacDrawerPlugin : public esphome::Component, public tessera::Plugin {
   // False when none is kept for `tile` or it cannot be read (then it is dropped).
   bool options_of(int tile, JsonDocument &out);
 
+  // The last tap sent from the confirmation popup of a picture tile or card, for the view that shows that entity: a
+  // popup outlives the tile it came from, so it never points at one.
+  struct SentTap {
+    uint32_t number = 0;  // counts up with each
+    tessera::Text entity, rev;
+    int index = -1;
+    bool sent = false;
+  };
+  void tell_tap(const char *entity, const char *rev, int index, bool sent);
+  const SentTap &sent_tap() const { return sent_tap_; }
+
+  // Who asked the question that shows, so its mark goes the moment the popup does, whatever closed it. One popup shows
+  // at a time. The asker takes its question back when it goes first.
+  class Asker {
+   public:
+    virtual void question_over() = 0;
+
+   protected:
+    ~Asker() = default;
+  };
+  uint32_t ask(Asker *asker);             // the number of a new question; the one before is over
+  void end_question(uint32_t number);     // its popup is gone; nothing for an older question
+  void forget_question(const Asker *asker);
+
  private:
+  // The picture tile and its card (hvac_display.cpp).
+  void add_display();
+  SentTap sent_tap_;
+  Asker *asker_ = nullptr;
+  uint32_t question_ = 0;
+
   // Tessera holds a tile's options to 1280 B (OPTIONS_BYTES); the defaults it fills in and ArduinoJson's own
   // writing add a little. Anything larger is not kept.
   static constexpr size_t MAX_OPTIONS_JSON = 2048;

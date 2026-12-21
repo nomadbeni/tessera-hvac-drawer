@@ -1,0 +1,845 @@
+// The picture tile and its full-screen card (docs/DISPLAY.md): a finished picture from Home Assistant's `hvac_drawer`
+// integration, and over it the live elements the integration computed. Everything that can be computed without LVGL
+// is in hvac_display.h.
+#include "hvac_display.h"
+
+#include <cinttypes>
+#include <cstdio>
+#include <string>
+
+#include "esphome/core/hal.h"
+#include "hvac_drawer.h"
+#include "hvac_ui.h"
+
+namespace hvac_drawer {
+
+namespace {
+
+namespace ui = tessera::ui;
+using namespace display;
+using tessera::Font;
+using tessera::PictureState;
+using tessera::Tone;
+
+constexpr const char *TAP_ACTION = "hvac_drawer.tap";
+constexpr uint32_t ANSWER_MS = 10000;  // Home Assistant's answer to a tap, and the integration's own half second
+constexpr uint32_t NOTE_MS = 8000;     // how long the line about a tap stays
+
+// The text sizes of the contract: 0 small, 1 medium, 2 large.
+constexpr Font SIZES[3] = {Font::BODY, Font::BODY_LARGE, Font::HEADLINE};
+
+Tone tone_of(Hue hue) {
+  switch (hue) {
+    case Hue::ACCENT: return Tone::ACCENT;
+    case Hue::BUSY:   return Tone::BUSY;
+    case Hue::ALERT:  return Tone::ALERT;
+    case Hue::GOOD:   return Tone::GOOD;
+    default:          return Tone::NORMAL;
+  }
+}
+
+// Asks the integration to switch what lies under tap area `index`. It answers for the published areas only, and not at
+// all when `rev` is not its own any more.
+bool send_tap(const char *entity, const char *rev, int index) {
+  JsonDocument fields;
+  fields["rev"] = rev;
+  fields["index"] = index;
+  return tessera::action(TAP_ACTION, entity, fields);
+}
+
+lv_area_t area_of(int x, int y, int w, int h) {
+  lv_area_t a;
+  a.x1 = x;
+  a.y1 = y;
+  a.x2 = x + w - 1;
+  a.y2 = y + h - 1;
+  return a;
+}
+
+// Draws into one redrawn area, in the glass's pixels, and leaves out what lies beside it.
+struct Pen {
+  lv_layer_t *layer;
+  lv_area_t clip;
+
+  bool sees(const lv_area_t &a) const {
+    return a.x1 <= clip.x2 && a.x2 >= clip.x1 && a.y1 <= clip.y2 && a.y2 >= clip.y1;
+  }
+  void fill(const lv_area_t &a, lv_color_t color, int radius = 0) const {
+    if (a.x2 < a.x1 || a.y2 < a.y1 || !sees(a)) return;
+    lv_draw_rect_dsc_t d;
+    lv_draw_rect_dsc_init(&d);
+    d.bg_color = color;
+    d.bg_opa = LV_OPA_COVER;
+    d.radius = radius;
+    lv_draw_rect(layer, &d, &a);
+  }
+  void outline(const lv_area_t &a, lv_color_t color, int width, int radius) const {
+    if (a.x2 < a.x1 || a.y2 < a.y1 || !sees(a)) return;
+    lv_draw_rect_dsc_t d;
+    lv_draw_rect_dsc_init(&d);
+    d.bg_opa = LV_OPA_TRANSP;
+    d.border_color = color;
+    d.border_opa = LV_OPA_COVER;
+    d.border_width = width;
+    d.radius = radius;
+    lv_draw_rect(layer, &d, &a);
+  }
+  void triangle(int x1, int y1, int x2, int y2, int x3, int y3, lv_color_t color) const {
+    lv_draw_triangle_dsc_t d;
+    lv_draw_triangle_dsc_init(&d);
+    d.p[0].x = x1;
+    d.p[0].y = y1;
+    d.p[1].x = x2;
+    d.p[1].y = y2;
+    d.p[2].x = x3;
+    d.p[2].y = y3;
+    d.color = color;
+    d.opa = LV_OPA_COVER;
+    lv_draw_triangle(layer, &d);
+  }
+  void line(int x1, int y1, int x2, int y2, int width, lv_color_t color) const {
+    lv_draw_line_dsc_t d;
+    lv_draw_line_dsc_init(&d);
+    d.color = color;
+    d.opa = LV_OPA_COVER;
+    d.width = width;
+    d.round_start = d.round_end = 1;
+    d.p1.x = x1;
+    d.p1.y = y1;
+    d.p2.x = x2;
+    d.p2.y = y2;
+    lv_draw_line(layer, &d);
+  }
+  void arc(int x, int y, int radius, int from, int to, int width, lv_color_t color) const {
+    lv_draw_arc_dsc_t d;
+    lv_draw_arc_dsc_init(&d);
+    d.color = color;
+    d.opa = LV_OPA_COVER;
+    d.width = width;
+    d.center.x = x;
+    d.center.y = y;
+    d.radius = static_cast<uint16_t>(radius < 1 ? 1 : radius);
+    d.start_angle = from;
+    d.end_angle = to;
+    lv_draw_arc(layer, &d);
+  }
+  // One line from (x, y). `text` outlives the drawing: a constant, or a member that changes only between two drawings.
+  void text(int x, int y, int width, const char *text, Font size, lv_color_t color,
+            lv_text_align_t align = LV_TEXT_ALIGN_LEFT) const {
+    const lv_font_t *font = ui::font(size);
+    if (!font || !text || !text[0]) return;
+    const lv_area_t a = area_of(x, y, width, lv_font_get_line_height(font));
+    if (!sees(a)) return;
+    lv_draw_label_dsc_t d;
+    lv_draw_label_dsc_init(&d);
+    d.font = font;
+    d.color = color;
+    d.text = text;
+    d.align = align;
+    d.flag = LV_TEXT_FLAG_EXPAND;  // never a second line
+    lv_draw_label(layer, &d, &a);
+  }
+};
+
+void draw_sign(const Pen &pen, const Mark &mark, int x, int y, int r, lv_color_t color) {
+  const int stroke = r / 6 < 1 ? 1 : r / 6;
+  auto px = [x, r](int v) { return x + unit_px(v, r); };
+  auto py = [y, r](int v) { return y + unit_px(v, r); };
+  for (int i = 0; i < mark.count; ++i) {
+    const Prim &p = mark.prims[i];
+    switch (p.op) {
+      case Op::TRI: pen.triangle(px(p.a), py(p.b), px(p.c), py(p.d), px(p.e), py(p.f), color); break;
+      case Op::RECT: {
+        lv_area_t a;
+        a.x1 = px(p.a);
+        a.y1 = py(p.b);
+        a.x2 = px(p.c);
+        a.y2 = py(p.d);
+        pen.fill(a, color);
+        break;
+      }
+      case Op::LINE: pen.line(px(p.a), py(p.b), px(p.c), py(p.d), stroke, color); break;
+      case Op::DISC: {
+        const int disc = unit_px(p.c, r) < 1 ? 1 : unit_px(p.c, r);
+        pen.fill(area_of(px(p.a) - disc, py(p.b) - disc, 2 * disc + 1, 2 * disc + 1), color, LV_RADIUS_CIRCLE);
+        break;
+      }
+      case Op::ARC: pen.arc(px(p.a), py(p.b), unit_px(p.c, r), p.d * 3, p.e * 3, stroke, color); break;
+    }
+  }
+  if (mark.text) {
+    const int line = ui::line_height(Font::BODY);
+    pen.text(x - r, y - line / 2, 2 * r + 1, mark.text, Font::BODY, color, LV_TEXT_ALIGN_CENTER);
+  }
+}
+
+// The small mark beside a value, on the plate the card draws under it (the colour of a key), so without an edge.
+void draw_mini(const Pen &pen, const Mark &mark, int x, int y, int r) {
+  const lv_area_t a = area_of(x - r, y - r, 2 * r + 1, 2 * r + 1);
+  const lv_color_t fill = ui::tone_color(tone_of(mark.hue), theme::OFF);
+  if (mark.badge == Badge::TRIANGLE) {
+    pen.triangle(x, y - r, x - r, y + r, x + r, y + r, fill);
+    draw_sign(pen, MINI_WARNING, x, y, r, ui::color(theme::PRESET_INK_DARK));
+    return;
+  }
+  const int radius = mark.badge == Badge::CIRCLE ? LV_RADIUS_CIRCLE : r / 4;
+  const bool hollow = mark.hue == Hue::HOLLOW;
+  if (hollow) pen.outline(a, ui::color(theme::MUTED), 1, radius);
+  else pen.fill(a, fill, radius);
+  draw_sign(pen, mark, x, y, r, ui::color(hollow ? theme::INK : theme::ON_ACCENT));
+}
+
+// A badge of radius `r` around (x, y), with an edge of the card's colour so it stands off the picture.
+void draw_mark(const Pen &pen, const Mark &mark, int x, int y, int r) {
+  const lv_area_t whole_area = area_of(x - r, y - r, 2 * r + 1, 2 * r + 1);
+  if (!pen.sees(whole_area)) return;
+  const bool hollow = mark.hue == Hue::HOLLOW;
+  const int edge = r / 8 < 1 ? 1 : r / 8;
+  const lv_color_t ground = ui::color(theme::CARD);
+  const lv_color_t fill = hollow ? ground : ui::tone_color(tone_of(mark.hue), theme::OFF);
+  const lv_area_t inner = area_of(x - r + edge, y - r + edge, 2 * (r - edge) + 1, 2 * (r - edge) + 1);
+  if (mark.badge == Badge::TRIANGLE) {
+    pen.triangle(x, y - r, x - r, y + r - 1, x + r, y + r - 1, ground);
+    pen.triangle(x, y - r + 2 * edge, x - r + 2 * edge, y + r - 1 - edge, x + r - 2 * edge, y + r - 1 - edge, fill);
+  } else {
+    const int radius = mark.badge == Badge::CIRCLE ? LV_RADIUS_CIRCLE : r / 4;
+    pen.fill(whole_area, ground, radius);
+    pen.fill(inner, fill, radius);
+    if (hollow) pen.outline(inner, ui::color(theme::MUTED), edge, radius);
+  }
+  draw_sign(pen, mark, x, y, r, ui::color(hollow ? theme::INK : theme::ON_ACCENT));
+}
+
+// ---- The drawing, the same in the tile and in its card ----
+
+class PictureView : private HvacDrawerPlugin::Asker {
+ public:
+  ~PictureView() {
+    if (plugin_) plugin_->forget_question(this);
+  }
+  // `note_size`: tell when the picture was not made for this size (the tile; a card is always another size).
+  void create(lv_obj_t *parent, int width, int height, HvacDrawerPlugin *plugin, const char *entity, bool note_size) {
+    plugin_ = plugin;
+    width_ = width;
+    height_ = height;
+    note_size_ = note_size;
+    copy_str(entity_, sizeof(entity_), entity);
+    seen_tap_ = plugin_->sent_tap().number;
+    metrics_.mark = ui::px(14);
+    metrics_.mini = ui::px(8);
+    metrics_.arrow = ui::px(9);
+    metrics_.bar = ui::px(8);
+    metrics_.pad = ui::px(4);
+    for (int i = 0; i < 3; ++i) metrics_.line[i] = ui::line_height(SIZES[i]);
+
+    if (entity_[0] && ui::pictures()) {
+      place_ = ui::picture(parent, tessera::Placeholder::NONE);
+      lv_obj_set_size(place_, width_, height_);
+      lv_obj_set_pos(place_, 0, 0);
+      lv_obj_set_style_radius(place_, 0, 0);
+    }
+    layer_ = lv_obj_create(parent);
+    lv_obj_remove_style_all(layer_);
+    lv_obj_set_size(layer_, width_, height_);
+    lv_obj_set_pos(layer_, 0, 0);
+    lv_obj_remove_flag(layer_, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(layer_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(layer_, &PictureView::draw_cb, LV_EVENT_DRAW_MAIN_END, this);
+
+    // A line along the bottom: a tap's answer, a picture that did not come, another size.
+    strip_ = ui::block(parent, theme::KEY);
+    lv_obj_set_style_radius(strip_, ui::px(6), 0);
+    strip_text_ = ui::label(strip_, Font::BODY, theme::INK);
+    lv_obj_set_pos(strip_text_, ui::px(8), ui::px(4));
+    show(strip_, false);
+
+    // Instead of a drawing: what is missing, and before an entity is chosen the size to make the picture in.
+    size_text_ = ui::label(parent, Font::VALUE, theme::INK);
+    lv_obj_set_width(size_text_, width_);
+    lv_obj_set_style_text_align(size_text_, LV_TEXT_ALIGN_CENTER, 0);
+    message_ = ui::text(parent, Font::BODY_LARGE, theme::INK);
+    lv_obj_set_style_text_align(message_, LV_TEXT_ALIGN_CENTER, 0);
+    blank_ = entity_[0] || !note_size_ ? Issue::WAITING : Issue::NO_ENTITY;  // a card's size is no size to send
+    doc_.issue = blank_;
+    show_issue();
+  }
+
+  void update(JsonObjectConst data) {
+    // What comes is read beside what shows, so only the difference is drawn. Both are in PSRAM and gone after the call.
+    tessera::List<Doc> fresh(1);
+    read(data, fresh[0]);
+    const Doc &next = fresh[0];
+    const bool was_drawn = doc_.issue == Issue::NONE, drawn = next.issue == Issue::NONE;
+    const bool other = !was_drawn || !drawn || std::strcmp(doc_.rev, next.rev) != 0 ||
+                       std::strcmp(doc_.alt, next.alt) != 0 || !same_layout(doc_, next);
+    if (!drawn) {
+      const bool changed = doc_.issue != next.issue;
+      doc_ = next;
+      pending_ = asking_ = -1;
+      if (changed) {
+        // No old picture and no old value stays behind a message.
+        if (place_) ui::set_picture(place_, "");
+        picture_ = Picture::NONE;
+        show_issue();
+      }
+      return;
+    }
+    if (other) {
+      const bool new_rev = !was_drawn || std::strcmp(doc_.rev, next.rev) != 0;
+      doc_ = next;
+      if (new_rev) {
+        pending_ = asking_ = -1;
+        // The elements belong to the new picture: the old one goes at once.
+        if (place_) ui::set_picture(place_, "");
+        picture_ = Picture::NONE;
+      }
+      show_issue();
+      ask_picture();
+      for (int i = 0; i < doc_.slot_count; ++i) fit(i);
+      lv_obj_invalidate(layer_);
+      place_layer();
+      write_strip();
+      return;
+    }
+    change_to(next);
+  }
+
+  void tick() {
+    take_sent_tap();
+    const uint32_t now = esphome::millis();
+    if (pending_ >= 0 && now - pending_ms_ >= ANSWER_MS) {
+      mark_tap(-1);
+      note("tap_no_answer");
+    }
+    if (note_key_ && now - note_ms_ >= NOTE_MS) note_key_ = nullptr;
+    place_layer();
+    write_strip();
+  }
+
+  void on_theme() {
+    ui::set_color(size_text_, theme::INK);
+    ui::set_color(message_, theme::INK);
+    ui::set_color(strip_text_, theme::INK);
+    ui::set_fill(strip_, Tone::NORMAL, theme::KEY);
+    lv_obj_invalidate(layer_);
+    ask_picture();
+    write_strip();
+  }
+
+  void on_picture(lv_obj_t *place, PictureState state) {
+    if (!place_ || place != place_ || doc_.issue != Issue::NONE) return;
+    picture_ = state == PictureState::SHOWN ? Picture::SHOWN : state == PictureState::NONE ? Picture::MISSING : Picture::FAILED;
+    place_layer();
+    write_strip();
+  }
+
+  // A tap at (x, y). True when it lay on a tap area, whatever came of it.
+  bool tap(int x, int y);
+
+  bool drawn() const { return doc_.issue == Issue::NONE; }
+
+ private:
+  enum class Picture : uint8_t { NONE, WAITING, SHOWN, MISSING, FAILED };
+
+  // The API does not say which look is on: in the dark one a card is dark.
+  static bool dark() { return lv_color_brightness(ui::color(theme::CARD)) < 128; }
+
+  // ---- Reading ----
+
+  // The pieces of a list attribute; a piece that is no text stays null. -1 for no list.
+  static int pieces(JsonVariantConst list, const char **out) {
+    if (!list.is<JsonArrayConst>()) return -1;
+    int n = 0;
+    for (JsonVariantConst item : list.as<JsonArrayConst>()) {
+      if (n > MAX_PIECES) break;  // one over the limit is enough to be refused
+      if (n < MAX_PIECES) out[n] = item.is<const char *>() ? item.as<const char *>() : nullptr;
+      ++n;
+    }
+    return n;
+  }
+
+  void read(JsonObjectConst data, Doc &out) const {
+    JsonObjectConst a = data["attributes"];
+    const char *d[MAX_PIECES] = {}, *v[MAX_PIECES] = {}, *s[MAX_PIECES] = {};
+    Input in;
+    in.chosen = entity_[0] != '\0';
+    in.wait = data["wait"] | static_cast<const char *>(nullptr);
+    in.state = data["state"] | static_cast<const char *>(nullptr);
+    in.has_fmt = !a["fmt"].isNull();
+    in.fmt = a["fmt"] | -1;
+    in.rev = a["rev"] | static_cast<const char *>(nullptr);
+    in.alt = a["alt"] | static_cast<const char *>(nullptr);
+    in.has_n = a["n"].is<int>();
+    in.n = a["n"] | -1;
+    in.d = d;
+    in.v = v;
+    in.s = s;
+    in.d_count = pieces(a["d"], d);
+    in.v_count = pieces(a["v"], v);
+    in.s_count = pieces(a["s"], s);
+    tessera::List<char> scratch(V_BYTES, '\0');
+    load(in, scratch.data(), scratch.size(), out);
+    if (out.issue == Issue::NO_ENTITY) out.issue = blank_;
+  }
+
+  // ---- Changes ----
+
+  Rect rect(int i) const { return slot_rect(map_, doc_.slots[i], fits_[i], metrics_, width_, height_); }
+
+  void touch(const Rect &r) {
+    if (r.empty()) return;
+    lv_area_t at;
+    lv_obj_get_coords(layer_, &at);
+    const lv_area_t a = area_of(at.x1 + r.x, at.y1 + r.y, r.w, r.h);
+    lv_obj_invalidate_area(layer_, &a);
+  }
+
+  void fit(int i) {
+    const Slot &s = doc_.slots[i];
+    TextFit f;
+    if (s.kind == 'V') {
+      f = fit_text(s, map_len(map_, s.w), metrics_,
+                   [](const char *text, int font) { return ui::text_width(text, SIZES[font]); });
+    } else if (s.kind == 'A' && whole(s.text, BELL_COUNT_MOST) > 0) {
+      f.width = static_cast<int16_t>(ui::text_width(s.text, SIZES[0]));
+    }
+    fits_[i] = f;
+  }
+
+  // The same drawing with other values: only what differs is drawn again.
+  void change_to(const Doc &next) {
+    int changed = 0;
+    for (int i = 0; i < doc_.slot_count; ++i) changed += differs(doc_.slots[i], next.slots[i]);
+    const bool all = changed > MOST_AREAS;
+    bool answered = false;
+    for (int i = 0; i < doc_.slot_count && changed; ++i) {
+      Slot &s = doc_.slots[i];
+      const Slot &n = next.slots[i];
+      if (!differs(s, n)) continue;
+      answered = answered || answers_tap(s, n);
+      if (!all) touch(rect(i));
+      s = n;
+      fit(i);
+      if (!all) touch(rect(i));
+    }
+    if (all) lv_obj_invalidate(layer_);
+    if (answered && pending_ >= 0) {
+      mark_tap(-1);
+      note_key_ = nullptr;
+      write_strip();
+    }
+  }
+  static bool differs(const Slot &a, const Slot &b) {
+    return a.state != b.state || std::strcmp(a.text, b.text) != 0;
+  }
+
+  void ask_picture() {
+    if (doc_.issue != Issue::NONE || !place_) return;
+    char url[ENTITY_BYTES + 40];
+    if (!picture_url(doc_, entity_, dark(), url, sizeof(url))) return;
+    if (url_.size() && !std::strcmp(url_.c_str(), url) && picture_ != Picture::NONE) return;
+    url_ = url;
+    picture_ = Picture::WAITING;
+    ui::set_picture(place_, url, tessera::Fit::CONTAIN);
+  }
+
+  // Puts the elements where the picture's pixels are, when that has changed.
+  void place_layer() {
+    if (doc_.issue != Issue::NONE) return;
+    Rect frame{0, 0, width_, height_};
+    // A screen with less memory gets a smaller picture, in the middle of its place.
+    lv_obj_t *image = place_ ? lv_obj_get_child(place_, 0) : nullptr;
+    if (image && !lv_obj_has_flag(image, LV_OBJ_FLAG_HIDDEN)) {
+      lv_obj_update_layout(place_);
+      lv_area_t in, out;
+      lv_obj_get_coords(place_, &out);
+      lv_obj_get_coords(image, &in);
+      const Rect shown{int(in.x1 - out.x1), int(in.y1 - out.y1), int(lv_area_get_width(&in)), int(lv_area_get_height(&in))};
+      if (shown.w > 1 && shown.h > 1) frame = shown;
+    }
+    const Mapping m = contain(frame, doc_.width, doc_.height);
+    if (same(m, map_)) return;
+    map_ = m;
+    for (int i = 0; i < doc_.slot_count; ++i) fit(i);
+    lv_obj_invalidate(layer_);
+  }
+
+  // ---- Words ----
+
+  void show_issue() {
+    const bool message = doc_.issue != Issue::NONE;
+    show(layer_, !message);
+    show(message_, message);
+    const bool with_size = doc_.issue == Issue::NO_ENTITY;
+    show(size_text_, with_size);
+    if (!message) return;
+    show(strip_, false);
+    note_key_ = nullptr;
+    std::string words;
+    if (with_size && (width_ < MIN_SIDE || height_ < MIN_SIDE || width_ > MAX_SIDE || height_ > MAX_SIDE)) {
+      words = plugin_->text("pic_bad_size");
+    } else {
+      words = plugin_->text(issue_key(doc_.issue));
+    }
+    const char *code = issue_code(doc_.issue);
+    if (code[0]) words = words + " (" + code + ")";
+    ui::set_text(message_, words);
+
+    const int inset = ui::px(12), room = width_ - 2 * inset;
+    const int line = ui::line_height(Font::BODY_LARGE), size_h = with_size ? ui::line_height(Font::VALUE) + ui::px(8) : 0;
+    // As many lines as the words need, and the tile has.
+    int lines = ui::text_width(words, Font::BODY_LARGE) * 5 / 4 / (room < 1 ? 1 : room) + 1;
+    while (lines > 1 && lines * line + size_h > height_) --lines;
+    const int top = (height_ - size_h - lines * line) / 2;
+    lv_obj_set_size(message_, room, lines * line);
+    lv_obj_set_pos(message_, inset, (top < 0 ? 0 : top) + size_h);
+    if (!with_size) return;
+    char size[24];
+    snprintf(size, sizeof(size), ui::covers("×", Font::VALUE) ? "%d × %d" : "%d x %d", width_, height_);
+    ui::set_text(size_text_, size);
+    lv_obj_set_pos(size_text_, 0, top < 0 ? 0 : top);
+  }
+
+  void note(const char *key) {
+    note_key_ = key;
+    note_ms_ = esphome::millis();
+  }
+
+  // The most important thing there is to say, or nothing.
+  void write_strip() {
+    if (doc_.issue != Issue::NONE) return;
+    std::string words;
+    if (note_key_) words = plugin_->text(note_key_);
+    else if (pending_ >= 0) words = plugin_->text("tap_sent");
+    else if (!ui::pictures()) words = plugin_->text("pic_unsupported");
+    else if (picture_ == Picture::WAITING) words = plugin_->text("pic_loading");
+    else if (picture_ == Picture::MISSING || picture_ == Picture::FAILED) words = plugin_->text("pic_failed");
+    else if (note_size_ && (doc_.width != width_ || doc_.height != height_)) {
+      char sizes[64];
+      snprintf(sizes, sizeof(sizes), ": %d×%d -> %d×%d", doc_.width, doc_.height, width_, height_);
+      words = plugin_->text("pic_other_size") + std::string(sizes);
+    }
+    show(strip_, !words.empty());
+    if (words.empty()) return;
+    ui::set_text(strip_text_, words);
+    const int line = ui::line_height(Font::BODY), inset = ui::px(8);
+    int w = ui::text_width(words, Font::BODY) + 2;
+    if (w > width_ - 2 * inset) w = width_ - 2 * inset;
+    lv_obj_set_size(strip_text_, w, line);
+    lv_obj_set_size(strip_, w + 2 * inset, line + 2 * ui::px(4));
+    lv_obj_set_pos(strip_, 0, height_ - line - 2 * ui::px(4));
+  }
+
+  // ---- Taps ----
+
+  int finger() const { return ui::mm(7); }
+
+  // The area with a frame: the one the question is about, else the one that waits for its answer.
+  int framed() const { return asking_ >= 0 ? asking_ : pending_; }
+  void mark_tap(int index) {
+    if (index == pending_) return;
+    touch_tap(framed());
+    pending_ = index;
+    pending_ms_ = esphome::millis();
+    touch_tap(framed());
+  }
+  void mark_question(int index) {
+    if (index == asking_) return;
+    touch_tap(framed());
+    asking_ = index;
+    touch_tap(framed());
+  }
+  // The popup is gone: by its keys, its close key, a tap beside it, or anything else that takes a popup away.
+  void question_over() override {
+    mark_question(-1);
+    take_sent_tap();
+  }
+  void touch_tap(int index) {
+    if (index >= 0 && index < doc_.tap_count) touch(tap_rect(map_, doc_.taps[index], finger()));
+  }
+  void sent(int index, bool went) {
+    note_key_ = nullptr;
+    if (went) {
+      mark_tap(-1);
+      mark_tap(index);
+    } else {
+      note("tap_not_sent");
+    }
+    write_strip();
+  }
+  // What the confirmation popup sent for this entity.
+  void take_sent_tap() {
+    const auto &last = plugin_->sent_tap();
+    if (last.number == seen_tap_) return;
+    seen_tap_ = last.number;
+    if (same_drawing(doc_, entity_, last.entity.c_str(), last.rev.c_str())) sent(last.index, last.sent);
+  }
+
+  // ---- Drawing ----
+
+  static void draw_cb(lv_event_t *e) {
+    auto *self = static_cast<PictureView *>(lv_event_get_user_data(e));
+    lv_layer_t *layer = lv_event_get_layer(e);
+    if (!self || !layer || self->doc_.issue != Issue::NONE) return;
+    lv_area_t at;
+    lv_obj_get_coords(self->layer_, &at);
+    self->draw(Pen{layer, layer->_clip_area}, at.x1, at.y1);
+  }
+
+  void draw(const Pen &pen, int ox, int oy) const {
+    for (int i = 0; i < doc_.slot_count; ++i) {
+      const Rect r = rect(i);
+      if (r.empty()) continue;
+      const lv_area_t a = area_of(ox + r.x, oy + r.y, r.w, r.h);
+      if (!pen.sees(a)) continue;
+      const Slot &s = doc_.slots[i];
+      switch (s.kind) {
+        case 'V': draw_value(pen, s, fits_[i], a); break;
+        case 'M': draw_mark(pen, *mark_for(s.state), ox + map_px(map_, s.x), oy + map_py(map_, s.y), metrics_.mark); break;
+        case 'P': draw_bar(pen, s, a); break;
+        case 'F': draw_arrow(pen, s, a); break;
+        case 'A': draw_bell(pen, s, a); break;
+        default: break;
+      }
+    }
+    const int tap = framed();
+    if (tap >= 0 && tap < doc_.tap_count) {
+      const Rect r = tap_rect(map_, doc_.taps[tap], finger());
+      pen.outline(area_of(ox + r.x, oy + r.y, r.w, r.h), ui::color(theme::ACCENT), ui::px(3), ui::px(6));
+    }
+  }
+
+  void draw_value(const Pen &pen, const Slot &s, const TextFit &f, const lv_area_t &a) const {
+    const Mark *mark = mark_for(s.state);
+    if (value_framed(s)) {
+      pen.fill(a, ui::color(theme::KEY), ui::px(4));  // the plate's own colour, also where a long text leaves the plate
+      pen.outline(a, ui::tone_color(Tone::ALERT, theme::INK), 2, ui::px(4));
+    }
+    if (mark) {
+      draw_mini(pen, *mark, a.x1 + metrics_.pad + metrics_.mini, (a.y1 + a.y2) / 2, metrics_.mini);
+    }
+    pen.text(a.x1 + metrics_.pad + lead(s, metrics_), a.y1 + 1, f.width + 2, s.text, SIZES[f.font],
+             ui::color(s.state == 'u' ? theme::MUTED : theme::INK));
+  }
+
+  void draw_bar(const Pen &pen, const Slot &s, const lv_area_t &a) const {
+    const int w = lv_area_get_width(&a), h = lv_area_get_height(&a);
+    pen.fill(a, ui::color(theme::CARD));
+    pen.outline(a, ui::color(theme::INK), 1, 0);
+    const int room = w - 4, fill = bar_fill(s, room);
+    if (fill >= 0) {
+      pen.fill(area_of(a.x1 + 2, a.y1 + 2, fill, h - 4), ui::color(theme::ACCENT));
+      return;
+    }
+    // Not known: a dashed middle, unlike both the empty and the full bar.
+    for (int x = 2; x + h / 2 <= room; x += h) pen.fill(area_of(a.x1 + 2 + x, a.y1 + h / 2 - 1, h / 2, 2), ui::color(theme::MUTED));
+  }
+
+  // White with a dark edge, so it shows on a pipe of any colour in both looks.
+  void draw_arrow(const Pen &pen, const Slot &s, const lv_area_t &a) const {
+    const int x = (a.x1 + a.x2) / 2, y = (a.y1 + a.y2) / 2;
+    const int dx = s.opt == 'e' ? 1 : s.opt == 'w' ? -1 : 0, dy = s.opt == 's' ? 1 : s.opt == 'n' ? -1 : 0;
+    auto head = [&](int n, lv_color_t color) {
+      pen.triangle(x + dx * n, y + dy * n, x - dx * n - dy * n, y - dy * n - dx * n, x - dx * n + dy * n,
+                   y - dy * n + dx * n, color);
+    };
+    head(metrics_.arrow, ui::color(theme::PRESET_INK_DARK));
+    head(metrics_.arrow * 2 / 3, ui::color(theme::ON_ACCENT));
+  }
+
+  void draw_bell(const Pen &pen, const Slot &s, const lv_area_t &a) const {
+    const int count = whole(s.text, BELL_COUNT_MOST), r = metrics_.mark;
+    if (count <= 0) {
+      // Quiet, without a number; "?" when the count is not there.
+      draw_mark(pen, s.state == 'u' || count < 0 ? *mark_for('u') : BELL_QUIET, a.x1 + r, a.y1 + r, r);
+      return;
+    }
+    const int edge = r / 8 < 1 ? 1 : r / 8;
+    pen.fill(a, ui::color(theme::CARD), r / 4);
+    pen.fill(area_of(a.x1 + edge, a.y1 + edge, lv_area_get_width(&a) - 2 * edge, lv_area_get_height(&a) - 2 * edge),
+             ui::tone_color(Tone::ALERT, theme::INK), r / 4);
+    draw_sign(pen, BELL_RINGS, a.x1 + r, a.y1 + r, r, ui::color(theme::ON_ACCENT));
+    pen.text(a.x1 + 2 * r + metrics_.pad, a.y1 + r - metrics_.line[0] / 2, a.x2 - a.x1 - 2 * r, s.text, SIZES[0],
+             ui::color(theme::ON_ACCENT));
+  }
+
+  HvacDrawerPlugin *plugin_ = nullptr;
+  lv_obj_t *place_ = nullptr, *layer_ = nullptr, *strip_ = nullptr, *strip_text_ = nullptr, *size_text_ = nullptr,
+           *message_ = nullptr;
+  int width_ = 0, height_ = 0;
+  char entity_[ENTITY_BYTES] = {};
+  tessera::Text url_;
+  Metrics metrics_;
+  Mapping map_;
+  const char *note_key_ = nullptr;
+  uint32_t note_ms_ = 0, pending_ms_ = 0, seen_tap_ = 0;
+  int asking_ = -1;   // the tap area the popup asks about
+  int pending_ = -1;  // the tap area that was sent and has no answer yet
+  Picture picture_ = Picture::NONE;
+  bool note_size_ = false;
+  Issue blank_ = Issue::WAITING;  // what shows without an entity
+  Doc doc_;
+  TextFit fits_[MAX_SLOTS];
+};
+
+// What a view keeps on the chip stays within the estimate `memory` of the manifest is held to (tests/test_display.cpp).
+#if UINTPTR_MAX == 0xFFFFFFFFu
+static_assert(sizeof(PictureView) <= static_cast<size_t>(member_bytes()), "raise display::member_bytes() and the manifest's memory");
+#endif
+
+// "Switch the marked part?" The contract carries no names, so the question cannot say which one.
+class TapPopup : public tessera::Popup {
+ public:
+  TapPopup(HvacDrawerPlugin *plugin, const char *entity, const char *rev, int index, uint32_t question)
+      : plugin_(plugin), index_(index), number_(question) {
+    copy_str(entity_, sizeof(entity_), entity);
+    copy_str(rev_, sizeof(rev_), rev);
+  }
+
+  ~TapPopup() override { plugin_->end_question(number_); }
+
+  void open(const tessera::PopupContext &c) override {
+    const int gap = ui::px(12), key_h = ui::mm(9);
+    const int text_h = question_height(ui::line_height(Font::TITLE), c.key);
+    question_ = ui::text(c.parent, Font::TITLE, theme::INK);
+    lv_obj_set_size(question_, c.width - c.corner, text_h);
+    lv_obj_set_pos(question_, 0, 0);
+    ui::set_text(question_, plugin_->text("tap_question"));
+    const int key_w = (c.width - gap) / 2;
+    cancel_.make(c.parent, theme::BUTTON, theme::INK, plugin_->text("cancel"));
+    yes_.make(c.parent, theme::ACCENT, theme::ON_ACCENT, plugin_->text("switch"));
+    cancel_.place(0, text_h + gap, key_w, key_h);
+    yes_.place(c.width - key_w, text_h + gap, key_w, key_h);
+  }
+
+  void on_theme() override {
+    ui::set_color(question_, theme::INK);
+    cancel_.paint(theme::BUTTON, theme::INK);
+    yes_.paint(theme::ACCENT, theme::ON_ACCENT);
+  }
+
+  // Another drawing came while it was open: the index may mean another part there.
+  void on_state(JsonObjectConst data) override {
+    const char *rev = data["attributes"]["rev"] | "";
+    if (std::strcmp(rev, rev_) != 0) tessera::close_popup(plugin_);
+  }
+
+  void on_tap() override {
+    const auto at = tessera::tap_point();
+    if (yes_.hit(at.x, at.y)) plugin_->tell_tap(entity_, rev_, index_, send_tap(entity_, rev_, index_));
+    else if (!cancel_.hit(at.x, at.y)) return;
+    tessera::close_popup(plugin_);
+  }
+
+ private:
+  HvacDrawerPlugin *plugin_;
+  int index_;
+  uint32_t number_;
+  char entity_[ENTITY_BYTES] = {};
+  char rev_[9] = {};
+  lv_obj_t *question_ = nullptr;
+  PopupKey cancel_, yes_;
+};
+
+bool PictureView::tap(int x, int y) {
+  const int index = hit_tap(doc_, map_, x, y, finger());
+  if (index < 0) return false;
+  if (!doc_.taps[index].confirm) {
+    sent(index, send_tap(entity_, doc_.rev, index));
+    return true;
+  }
+  HvacDrawerPlugin *plugin = plugin_;
+  const std::string entity = entity_, rev = doc_.rev;
+  // The area is framed while the question shows: it has no name to ask about.
+  const uint32_t question = plugin_->ask(this);
+  mark_question(index);
+  if (!tessera::show_popup(plugin_, [plugin, entity, rev, index, question]() {
+        return new TapPopup(plugin, entity.c_str(), rev.c_str(), index, question);
+      }))
+    plugin_->end_question(question);
+  return true;
+}
+
+class PictureTile : public tessera::Tile {
+ public:
+  explicit PictureTile(HvacDrawerPlugin *plugin) : plugin_(plugin) {}
+
+  void create(const tessera::TileContext &c) override {
+    tile_ = c.tile;
+    full_ = c.full;
+    copy_str(entity_, sizeof(entity_), c.entity);
+    view_.create(c.parent, c.width, c.height, plugin_, c.entity, true);
+  }
+  void on_state(JsonObjectConst data) override { view_.update(data); }
+  void on_tick(uint32_t) override { view_.tick(); }
+  void on_theme() override { view_.on_theme(); }
+  void on_picture(lv_obj_t *place, PictureState state) override { view_.on_picture(place, state); }
+  // A tap beside every area opens the card, unless the tile is the whole page already.
+  void on_tap() override {
+    const auto at = tessera::tap_point();
+    if (view_.tap(at.x, at.y) || full_ || !view_.drawn()) return;
+    tessera::open_card(plugin_->plugin_id(), "picture_card", entity_, tile_);
+  }
+
+ private:
+  HvacDrawerPlugin *plugin_;
+  int tile_ = -1;
+  bool full_ = false;
+  char entity_[ENTITY_BYTES] = {};
+  PictureView view_;
+};
+
+class PictureCard : public tessera::Card {
+ public:
+  explicit PictureCard(HvacDrawerPlugin *plugin) : plugin_(plugin) {}
+
+  void open(const tessera::CardContext &c) override {
+    view_.create(c.parent, c.width, c.height, plugin_, c.entity, false);
+  }
+  void on_state(JsonObjectConst data) override { view_.update(data); }
+  void on_tick(uint32_t) override { view_.tick(); }
+  void on_theme() override { view_.on_theme(); }
+  void on_picture(lv_obj_t *place, PictureState state) override { view_.on_picture(place, state); }
+  void on_tap() override {
+    const auto at = tessera::tap_point();
+    view_.tap(at.x, at.y);
+  }
+
+ private:
+  HvacDrawerPlugin *plugin_;
+  PictureView view_;
+};
+
+}  // namespace
+
+uint32_t HvacDrawerPlugin::ask(Asker *asker) {
+  if (asker_) end_question(question_);
+  asker_ = asker;
+  return ++question_;
+}
+
+void HvacDrawerPlugin::end_question(uint32_t number) {
+  if (number != question_ || !asker_) return;
+  Asker *asker = asker_;
+  asker_ = nullptr;
+  asker->question_over();
+}
+
+void HvacDrawerPlugin::forget_question(const Asker *asker) {
+  if (asker_ == asker) asker_ = nullptr;
+}
+
+void HvacDrawerPlugin::tell_tap(const char *entity, const char *rev, int index, bool sent) {
+  ++sent_tap_.number;
+  sent_tap_.entity = entity;
+  sent_tap_.rev = rev;
+  sent_tap_.index = index;
+  sent_tap_.sent = sent;
+}
+
+void HvacDrawerPlugin::add_display() {
+  add_tile("picture", [this]() { return new PictureTile(this); });
+  add_card("picture_card", [this]() { return new PictureCard(this); }, true);
+}
+
+}  // namespace hvac_drawer

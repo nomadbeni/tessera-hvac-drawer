@@ -1,0 +1,663 @@
+#pragma once
+
+// The picture tile's part without LVGL or ESPHome (docs/DISPLAY.md, `hvac-display` 1): reads the attributes the
+// `hvac_drawer` integration gives its image entity, and computes where everything stands. Pure functions, so
+// tests/test_display.cpp runs them on a computer. Whatever comes in is checked here: nothing in the attributes can
+// write outside a buffer or put a half character on the glass.
+
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+
+namespace hvac_drawer {
+namespace display {
+
+static constexpr int FMT = 1;
+static constexpr int MAX_SLOTS = 120;
+static constexpr int MAX_TAPS = 40;
+static constexpr int MAX_COORD = 1280;
+static constexpr int MIN_SIDE = 200;       // a picture's side, as the integration takes it
+static constexpr int MAX_SIDE = 1280;
+static constexpr int PIECE_BYTES = 48;     // Tessera cuts a list's text here
+static constexpr int MAX_PIECES = 64;      // more than 2600 bytes of data can hold in full pieces
+static constexpr int TEXT_BYTES = 16;      // 12 bytes of the contract, room for a longer one, and the NUL
+// "1" and the size, the longest record of a slot (V, 9) and of a tap (T, 10) each, and the NUL.
+static constexpr size_t D_BYTES = 5 + MAX_SLOTS * 9 + MAX_TAPS * 10 + 1;
+static constexpr size_t V_BYTES = 2600;    // all of a tile's data is at most this
+static constexpr size_t S_BYTES = MAX_SLOTS + 1;
+static constexpr size_t ENTITY_BYTES = 128;
+
+// Why nothing is drawn. The first ones are a person's to solve and have words of their own in translations/; the
+// others are a fault of the sender or a cut message, shown as "bad description" with their code.
+enum class Issue : uint8_t {
+  NONE,
+  NO_ENTITY,     // nothing chosen in the editor
+  WAITING,       // chosen, no data yet
+  UNAVAILABLE,   // the entity is gone or unavailable
+  NOT_OURS,      // an image entity without the integration's attributes
+  UNKNOWN_FMT,   // a newer format than this plugin reads
+  TOO_LARGE,     // Tessera could not send it
+  COUNT,         // d, v or s does not hold `n` elements
+  BAD_REV,
+  BAD_PIECE,
+  TOO_LONG,
+  BAD_HEADER,
+  BAD_RECORD,
+  BAD_FIELD,
+  BAD_COORD,
+  BAD_ORDER,     // a slot after the first tap
+  TOO_MANY,
+};
+
+// The text key of an issue, and the code beside "bad_data".
+inline const char *issue_key(Issue i) {
+  switch (i) {
+    case Issue::NO_ENTITY:   return "pic_no_entity";
+    case Issue::WAITING:     return "pic_no_data";
+    case Issue::UNAVAILABLE: return "pic_unavailable";
+    case Issue::NOT_OURS:    return "pic_not_ours";
+    case Issue::UNKNOWN_FMT: return "pic_unknown_fmt";
+    case Issue::TOO_LARGE:   return "pic_too_large";
+    case Issue::COUNT:       return "pic_count";
+    default:                 return "pic_bad_data";
+  }
+}
+inline const char *issue_code(Issue i) {
+  switch (i) {
+    case Issue::BAD_REV:    return "bad_rev";
+    case Issue::BAD_PIECE:  return "bad_piece";
+    case Issue::TOO_LONG:   return "too_long";
+    case Issue::BAD_HEADER: return "bad_header";
+    case Issue::BAD_RECORD: return "bad_record";
+    case Issue::BAD_FIELD:  return "bad_field";
+    case Issue::BAD_COORD:  return "bad_coord";
+    case Issue::BAD_ORDER:  return "bad_order";
+    case Issue::TOO_MANY:   return "too_many";
+    default:                return "";
+  }
+}
+
+// ---- The description ----
+
+struct Slot {
+  int16_t x = 0, y = 0, w = 0;  // the picture's pixels; what they are of each kind: docs/DISPLAY.md 3
+  char kind = 0;                // V M P F A
+  uint8_t size = 0;             // V: 0 small, 1 medium, 2 large
+  char opt = 0;                 // V: l c r, F: n e s w
+  char state = '-';             // its character of `s`
+  char text[TEXT_BYTES] = {};   // its text of `v`
+};
+struct Tap {
+  int16_t x = 0, y = 0, w = 0, h = 0;
+  bool confirm = false;
+};
+struct Doc {
+  Issue issue = Issue::NO_ENTITY;
+  int16_t width = 0, height = 0;
+  uint8_t slot_count = 0, tap_count = 0;
+  char rev[9] = {};
+  char alt[ENTITY_BYTES] = {};  // the light picture's entity, "" for none
+  Slot slots[MAX_SLOTS];
+  Tap taps[MAX_TAPS];
+};
+
+// What a tile's data says, as the JSON has it: a null pointer for a text that is not there or is no text.
+struct Input {
+  bool chosen = false;           // an entity is chosen in the editor
+  const char *wait = nullptr;    // Tessera's word when it has no data
+  const char *state = nullptr;
+  bool has_fmt = false;
+  int fmt = 0;
+  const char *rev = nullptr, *alt = nullptr;
+  bool has_n = false;
+  int n = 0;
+  const char *const *d = nullptr, *const *v = nullptr, *const *s = nullptr;  // pieces, null for one that is no text
+  int d_count = 0, v_count = 0, s_count = 0;                                 // -1: the attribute is no list
+};
+
+// Two lowercase base36 digits, -1 for anything else. Reads p[1] only when p[0] is a digit.
+inline int base36(const char *p) {
+  int out = 0;
+  for (int i = 0; i < 2; ++i) {
+    const char c = p[i];
+    int digit;
+    if (c >= '0' && c <= '9') digit = c - '0';
+    else if (c >= 'a' && c <= 'z') digit = c - 'a' + 10;
+    else return -1;
+    out = out * 36 + digit;
+  }
+  return out;
+}
+
+// Joins pieces into `out`. Never writes over its end, also when the pieces are longer than agreed.
+inline Issue join(const char *const *pieces, int count, char *out, size_t size) {
+  if (size) out[0] = '\0';
+  if (count < 0) return Issue::BAD_PIECE;
+  if (count > MAX_PIECES) return Issue::TOO_LONG;
+  size_t at = 0;
+  for (int i = 0; i < count; ++i) {
+    if (!pieces || !pieces[i]) return Issue::BAD_PIECE;
+    size_t len = 0;
+    while (len <= static_cast<size_t>(PIECE_BYTES) && pieces[i][len]) ++len;
+    if (len > static_cast<size_t>(PIECE_BYTES)) return Issue::BAD_PIECE;
+    if (at + len >= size) return Issue::TOO_LONG;
+    std::memcpy(out + at, pieces[i], len);
+    at += len;
+    out[at] = '\0';
+  }
+  return Issue::NONE;
+}
+
+// The length of the valid UTF-8 character at `p` (a NUL ends the text), 0 for a byte that starts none.
+inline int utf8_len(const char *p) {
+  const uint8_t *b = reinterpret_cast<const uint8_t *>(p);
+  if (b[0] < 0x80) return 1;
+  const int len = b[0] >= 0xC2 && b[0] <= 0xDF ? 2 : (b[0] & 0xF0) == 0xE0 ? 3 : b[0] >= 0xF0 && b[0] <= 0xF4 ? 4 : 0;
+  for (int i = 1; i < len; ++i)
+    if ((b[i] & 0xC0) != 0x80) return 0;
+  if (len == 3 && ((b[0] == 0xE0 && b[1] < 0xA0) || (b[0] == 0xED && b[1] > 0x9F))) return 0;  // overlong, surrogate
+  if (len == 4 && ((b[0] == 0xF0 && b[1] < 0x90) || (b[0] == 0xF4 && b[1] > 0x8F))) return 0;  // overlong, too large
+  return len;
+}
+
+// Copies the text from `from` to `to` (not included) with whole characters only: a broken byte becomes "?", a control
+// character a space, and a text longer than the buffer ends in "…".
+inline void copy_text(char *out, size_t size, const char *from, const char *to) {
+  static constexpr size_t DOTS = 3;
+  if (!size) return;
+  size_t at = 0, cut = 0;  // `cut`: the end of the last character after which the dots still fit
+  while (from < to) {
+    int len = utf8_len(from);
+    if (len > to - from) len = 0;
+    const size_t need = len ? static_cast<size_t>(len) : 1;
+    if (at + need >= size) {
+      at = cut;
+      if (cut + DOTS < size) {
+        std::memcpy(out + cut, "\xE2\x80\xA6", DOTS);
+        at += DOTS;
+      }
+      break;
+    }
+    if (len == 0) out[at] = '?';
+    else if (len == 1) out[at] = static_cast<uint8_t>(*from) < 0x20 || *from == 0x7F ? ' ' : *from;
+    else std::memcpy(out + at, from, need);
+    at += need;
+    from += need;
+    if (at + DOTS < size) cut = at;
+  }
+  out[at] = '\0';
+}
+
+// Cuts `v` at its "|" into the slots' texts. False when it does not hold exactly `n` of them.
+inline bool split_texts(const char *v, int n, Slot *slots) {
+  if (n <= 0) return n == 0 && !v[0];
+  int i = 0;
+  const char *from = v;
+  for (const char *p = v;; ++p) {
+    if (*p && *p != '|') continue;
+    if (i >= n) return false;
+    copy_text(slots[i++].text, TEXT_BYTES, from, p);
+    if (!*p) break;
+    from = p + 1;
+  }
+  return i == n;
+}
+
+inline bool split_states(const char *s, int n, Slot *slots) {
+  if (n < 0 || std::strlen(s) != static_cast<size_t>(n)) return false;
+  for (int i = 0; i < n; ++i) slots[i].state = s[i];
+  return true;
+}
+
+inline bool valid_rev(const char *rev) {
+  if (!rev) return false;
+  for (int i = 0; i < 8; ++i)
+    if (!((rev[i] >= '0' && rev[i] <= '9') || (rev[i] >= 'a' && rev[i] <= 'f'))) return false;
+  return !rev[8];
+}
+
+// domain.object_id of a-z, 0-9 and _: it goes into an address, so nothing else may be in it.
+inline bool valid_entity(const char *id) {
+  if (!id) return false;
+  int dots = 0;
+  size_t len = 0;
+  for (; id[len]; ++len) {
+    const char c = id[len];
+    if (len + 1 >= ENTITY_BYTES) return false;
+    if (c == '.') {
+      if (!len || !id[len + 1]) return false;
+      ++dots;
+    } else if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) {
+      return false;
+    }
+  }
+  return dots == 1;
+}
+
+// Reads `d` (joined). Fills width, height, slots and taps; a letter or a field it does not know is an error.
+inline Issue parse_description(const char *d, Doc &doc) {
+  size_t left = std::strlen(d);
+  if (left < 5 || d[0] != '1') return Issue::BAD_HEADER;
+  const int width = base36(d + 1), height = base36(d + 3);
+  if (width < MIN_SIDE || width > MAX_SIDE || height < MIN_SIDE || height > MAX_SIDE) return Issue::BAD_HEADER;
+  doc.width = static_cast<int16_t>(width);
+  doc.height = static_cast<int16_t>(height);
+  doc.slot_count = doc.tap_count = 0;
+  d += 5;
+  left -= 5;
+  // Takes the next number of the record; -1 in `bad` when it is none, -2 when it is beyond every picture.
+  int bad = 0;
+  auto number = [&d, &left, &bad]() -> int16_t {
+    const int v = left >= 2 ? base36(d) : -1;
+    if (v < 0) bad = -1;
+    else if (v > MAX_COORD && !bad) bad = -2;
+    if (v < 0) return 0;
+    d += 2;
+    left -= 2;
+    return static_cast<int16_t>(v);
+  };
+  // Takes the next character when it is one of `of`.
+  auto one = [&d, &left, &bad](const char *of) -> char {
+    if (!left || !std::strchr(of, *d)) {
+      bad = -1;
+      return 0;
+    }
+    --left;
+    return *d++;
+  };
+  while (left) {
+    const char kind = *d++;
+    --left;
+    bad = 0;
+    if (kind == 'T') {
+      if (doc.tap_count >= MAX_TAPS) return Issue::TOO_MANY;
+      Tap &t = doc.taps[doc.tap_count];
+      t.x = number();
+      t.y = number();
+      t.w = number();
+      t.h = number();
+      t.confirm = one("01") == '1';
+      if (!bad) ++doc.tap_count;
+    } else {
+      if (kind != 'V' && kind != 'M' && kind != 'P' && kind != 'F' && kind != 'A') return Issue::BAD_RECORD;
+      if (doc.tap_count) return Issue::BAD_ORDER;
+      if (doc.slot_count >= MAX_SLOTS) return Issue::TOO_MANY;
+      Slot &s = doc.slots[doc.slot_count];
+      s = Slot{};
+      s.kind = kind;
+      s.x = number();
+      s.y = number();
+      if (kind == 'V' || kind == 'P') s.w = number();
+      if (kind == 'V') {
+        s.size = static_cast<uint8_t>(one("012") - '0');
+        s.opt = one("lcr");
+      } else if (kind == 'F') {
+        s.opt = one("nesw");
+      }
+      if (!bad) ++doc.slot_count;
+    }
+    if (bad) return bad == -2 ? Issue::BAD_COORD : Issue::BAD_FIELD;
+  }
+  return Issue::NONE;
+}
+
+// Everything of a tile's data into `doc` (a fresh one). `scratch` is for the joined texts, at least V_BYTES. The issue is
+// also in doc.issue; with any issue nothing of the description may be drawn.
+inline Issue load(const Input &in, char *scratch, size_t scratch_size, Doc &doc) {
+  auto no = [&doc](Issue i) { return doc.issue = i; };
+  if (!in.chosen) return no(Issue::NO_ENTITY);
+  if (in.wait && in.wait[0]) {
+    if (!std::strcmp(in.wait, "too_large")) return no(Issue::TOO_LARGE);
+    if (!std::strcmp(in.wait, "wrong_entity")) return no(Issue::NOT_OURS);
+    return no(Issue::WAITING);
+  }
+  if (!in.state || !in.state[0]) return no(Issue::WAITING);
+  // "unknown" is an image entity's state until its picture has a time: with the attributes there it is as good as any.
+  if (!std::strcmp(in.state, "unavailable") || (!in.has_fmt && !std::strcmp(in.state, "unknown")))
+    return no(Issue::UNAVAILABLE);
+  if (!in.has_fmt) return no(Issue::NOT_OURS);
+  if (in.fmt != FMT) return no(Issue::UNKNOWN_FMT);
+  if (!valid_rev(in.rev)) return no(Issue::BAD_REV);
+  std::memcpy(doc.rev, in.rev, 9);
+  if (valid_entity(in.alt)) std::snprintf(doc.alt, sizeof(doc.alt), "%s", in.alt);
+  if (!in.has_n || in.n < 0 || in.n > MAX_SLOTS) return no(Issue::COUNT);
+  Issue i = join(in.d, in.d_count, scratch, scratch_size < D_BYTES ? scratch_size : D_BYTES);
+  if (i != Issue::NONE) return no(i);
+  i = parse_description(scratch, doc);
+  if (i != Issue::NONE) return no(i);
+  if (doc.slot_count != in.n) return no(Issue::COUNT);
+  i = join(in.v, in.v_count, scratch, scratch_size < V_BYTES ? scratch_size : V_BYTES);
+  if (i != Issue::NONE) return no(i);
+  if (!split_texts(scratch, in.n, doc.slots)) return no(Issue::COUNT);
+  i = join(in.s, in.s_count, scratch, scratch_size < S_BYTES ? scratch_size : S_BYTES);
+  if (i != Issue::NONE) return no(i == Issue::TOO_LONG ? Issue::COUNT : i);
+  if (!split_states(scratch, in.n, doc.slots)) return no(Issue::COUNT);
+  return doc.issue = Issue::NONE;
+}
+
+// Whether two descriptions have the same parts in the same places. The integration raises `rev` with every change of
+// them; this keeps a wrong `rev` from putting a value in another's place.
+inline bool same_layout(const Doc &a, const Doc &b) {
+  if (a.width != b.width || a.height != b.height || a.slot_count != b.slot_count || a.tap_count != b.tap_count) return false;
+  for (int i = 0; i < a.slot_count; ++i) {
+    const Slot &p = a.slots[i], &q = b.slots[i];
+    if (p.kind != q.kind || p.x != q.x || p.y != q.y || p.w != q.w || p.size != q.size || p.opt != q.opt) return false;
+  }
+  for (int i = 0; i < a.tap_count; ++i) {
+    const Tap &p = a.taps[i], &q = b.taps[i];
+    if (p.x != q.x || p.y != q.y || p.w != q.w || p.h != q.h || p.confirm != q.confirm) return false;
+  }
+  return true;
+}
+
+// Whether a tap sent for `entity` and `rev` is one on this drawing: after a change its index means another part.
+inline bool same_drawing(const Doc &doc, const char *own_entity, const char *entity, const char *rev) {
+  return doc.issue == Issue::NONE && std::strcmp(own_entity, entity) == 0 && std::strcmp(doc.rev, rev) == 0;
+}
+
+// The address of the picture for a look; "" when there is none to ask for.
+inline bool picture_url(const Doc &doc, const char *entity, bool dark, char *out, size_t size) {
+  if (size) out[0] = '\0';
+  const char *id = !dark && doc.alt[0] ? doc.alt : entity;
+  if (doc.issue != Issue::NONE || !valid_entity(id)) return false;
+  const int len = std::snprintf(out, size, "/api/image_proxy/%s?v=%s", id, doc.rev);
+  if (len > 0 && static_cast<size_t>(len) < size) return true;
+  if (size) out[0] = '\0';
+  return false;
+}
+
+// The whole number 0 to `most` a text holds (P: percent, A: alarms), -1 for anything else.
+inline int whole(const char *text, int most) {
+  int out = 0, digits = 0;
+  for (; *text; ++text) {
+    if (*text < '0' || *text > '9' || ++digits > 6) return -1;
+    out = out * 10 + (*text - '0');
+  }
+  return !digits ? -1 : out > most ? most : out;
+}
+
+// Whether the change from `a` to `b` can be the answer to a tap: a state, or a word (a pump's "On"). A measured number
+// changes by itself all the time.
+inline bool answers_tap(const Slot &a, const Slot &b) {
+  if (a.state != b.state) return true;
+  if (!std::strcmp(a.text, b.text)) return false;
+  const char c = b.text[0] == '-' ? b.text[1] : b.text[0];
+  return b.kind == 'A' || (b.kind == 'V' && (c < '0' || c > '9'));
+}
+
+// ---- Where the picture is ----
+
+struct Rect {
+  int x = 0, y = 0, w = 0, h = 0;
+  constexpr bool empty() const { return w <= 0 || h <= 0; }
+};
+// The shown picture: its rectangle in the tile and its own size.
+struct Mapping {
+  Rect at;
+  int pic_w = 1, pic_h = 1;
+};
+
+// A picture fitted whole and centred into a frame (Fit::CONTAIN).
+constexpr Mapping contain(const Rect &frame, int pic_w, int pic_h) {
+  Mapping m;
+  if (pic_w <= 0 || pic_h <= 0 || frame.empty()) return m;
+  m.pic_w = pic_w;
+  m.pic_h = pic_h;
+  if (int64_t(frame.w) * pic_h <= int64_t(frame.h) * pic_w) {
+    m.at.w = frame.w;
+    m.at.h = int((int64_t(pic_h) * frame.w + pic_w / 2) / pic_w);
+  } else {
+    m.at.h = frame.h;
+    m.at.w = int((int64_t(pic_w) * frame.h + pic_h / 2) / pic_h);
+  }
+  m.at.x = frame.x + (frame.w - m.at.w) / 2;
+  m.at.y = frame.y + (frame.h - m.at.h) / 2;
+  return m;
+}
+constexpr bool same(const Mapping &a, const Mapping &b) {
+  return a.at.x == b.at.x && a.at.y == b.at.y && a.at.w == b.at.w && a.at.h == b.at.h && a.pic_w == b.pic_w &&
+         a.pic_h == b.pic_h;
+}
+constexpr int map_len(const Mapping &m, int v) { return int((int64_t(v) * m.at.w + m.pic_w / 2) / m.pic_w); }
+constexpr int map_px(const Mapping &m, int v) { return m.at.x + map_len(m, v); }
+constexpr int map_py(const Mapping &m, int v) { return m.at.y + int((int64_t(v) * m.at.h + m.pic_h / 2) / m.pic_h); }
+
+// ---- Where the elements are ----
+
+// Sizes in the screen's own pixels: a mark and a letter keep their size in millimetres on every glass.
+struct Metrics {
+  int line[3] = {16, 20, 28};  // the line heights of the three text sizes
+  int mark = 12;               // a state mark's radius
+  int mini = 7;                // the radius of the mark inside a value
+  int arrow = 9;               // an arrow from its middle to its tip
+  int bar = 8;                 // a position bar's height
+  int pad = 4;                 // beside a value's text
+};
+// What a value's text takes: filled in when it changes (measuring is slow).
+struct TextFit {
+  int16_t width = 0;
+  uint8_t font = 0;  // 0 to 2, at most the slot's size
+};
+
+constexpr bool state_known(char s) {
+  for (const char *p = "-rxfwmuhcdi0oz"; *p; ++p)
+    if (*p == s) return true;
+  return false;
+}
+// A value carries a small mark in front of its text when its state says something.
+constexpr bool value_marked(const Slot &s) { return s.kind == 'V' && s.state != '-'; }
+// The card draws the plate under a value into the picture; only an alarm gets a ground and an edge of its own.
+constexpr bool value_framed(const Slot &s) { return s.kind == 'V' && s.state == 'f'; }
+constexpr int lead(const Slot &s, const Metrics &k) { return value_marked(s) ? 2 * k.mini + k.pad : 0; }
+
+// The largest of the text sizes up to the slot's own in which the text fits its width. One that fits in none keeps the
+// smallest and grows over the edge: a number that is cut reads as another number.
+template <typename Measure> TextFit fit_text(const Slot &s, int room, const Metrics &k, Measure &&measure) {
+  TextFit f;
+  f.font = s.size > 2 ? 2 : s.size;
+  for (;;) {
+    f.width = static_cast<int16_t>(s.text[0] ? measure(s.text, f.font) : 0);
+    if (!f.font || lead(s, k) + f.width <= room) return f;
+    --f.font;
+  }
+}
+
+// How wide the count beside a ringing bell is at most: three digits and a plus.
+constexpr int BELL_COUNT_MOST = 999;
+constexpr bool outside(const Mapping &m, const Slot &s) { return s.x > m.pic_w || s.y > m.pic_h; }
+
+// What an element draws on at most, in the tile's pixels; empty when it shows nothing. A value stays within the tile.
+inline Rect slot_rect(const Mapping &m, const Slot &s, const TextFit &f, const Metrics &k, int tile_w, int tile_h) {
+  Rect r;
+  if (outside(m, s)) return r;
+  const int x = map_px(m, s.x), y = map_py(m, s.y);
+  switch (s.kind) {
+    case 'V': {
+      if (!s.text[0] && s.state == '-') return r;
+      const int gap = s.text[0] ? 0 : k.pad, content = lead(s, k) - (value_marked(s) ? gap : 0) + f.width;
+      const int spare = map_len(m, s.w) - content;
+      r.w = content + 2 * k.pad;
+      r.h = k.line[f.font > 2 ? 2 : f.font] + 2;
+      r.x = x - k.pad + (s.opt == 'c' ? spare / 2 : s.opt == 'r' ? spare : 0);
+      r.y = y - 1;
+      if (r.x + r.w > tile_w) r.x = tile_w - r.w;
+      if (r.y + r.h > tile_h) r.y = tile_h - r.h;
+      if (r.x < 0) r.x = 0;
+      if (r.y < 0) r.y = 0;
+      return r;
+    }
+    case 'M':
+      if (s.state == '-') return r;
+      r = {x - k.mark, y - k.mark, 2 * k.mark + 1, 2 * k.mark + 1};
+      return r;
+    case 'P':
+      r = {x, y, map_len(m, s.w), k.bar};
+      if (r.x + r.w > m.at.x + m.at.w) r.w = m.at.x + m.at.w - r.x;
+      if (r.w < 2 * k.bar) r.w = 2 * k.bar;
+      return r;
+    case 'F':
+      if (s.state != 'r') return r;
+      r = {x - k.arrow, y - k.arrow, 2 * k.arrow + 1, 2 * k.arrow + 1};
+      return r;
+    case 'A':
+      // The bell, and beside it the count when it rings.
+      r = {x - k.mark, y - k.mark, 2 * k.mark + 1, 2 * k.mark + 1};
+      if (whole(s.text, BELL_COUNT_MOST) > 0) r.w += f.width + 2 * k.pad;
+      return r;
+    default: return r;
+  }
+}
+
+// The part of a position bar that is filled, 0 to `room`; -1 when the position is not known.
+inline int bar_fill(const Slot &s, int room) {
+  const int percent = s.state == 'u' ? -1 : whole(s.text, 100);
+  if (percent < 0 || room < 0) return -1;
+  const int px = (room * percent + 50) / 100;
+  return percent > 0 && px < 1 ? (room > 0 ? 1 : 0) : percent < 100 && px >= room ? (room > 0 ? room - 1 : 0) : px;
+}
+
+// ---- Taps ----
+
+// A tap area in the tile's pixels, at least `finger` wide and high around its middle.
+inline Rect tap_rect(const Mapping &m, const Tap &t, int finger) {
+  Rect r{map_px(m, t.x), map_py(m, t.y), 0, 0};
+  r.w = map_px(m, t.x + t.w) - r.x;
+  r.h = map_py(m, t.y + t.h) - r.y;
+  if (r.w < finger) {
+    r.x -= (finger - r.w) / 2;
+    r.w = finger;
+  }
+  if (r.h < finger) {
+    r.y -= (finger - r.h) / 2;
+    r.h = finger;
+  }
+  return r;
+}
+// The index of the tap area under (x, y), -1 for none. Where areas overlap the one whose middle is nearest.
+inline int hit_tap(const Doc &doc, const Mapping &m, int x, int y, int finger) {
+  if (doc.issue != Issue::NONE || m.at.empty() || x < 0 || y < 0) return -1;
+  int best = -1;
+  int64_t nearest = 0;
+  for (int i = 0; i < doc.tap_count && i < MAX_TAPS; ++i) {
+    const Tap &t = doc.taps[i];
+    if (t.x >= doc.width || t.y >= doc.height || !t.w || !t.h) continue;
+    const Rect r = tap_rect(m, t, finger);
+    if (x < r.x || y < r.y || x >= r.x + r.w || y >= r.y + r.h) continue;
+    const int64_t dx = 2 * int64_t(x) - (2 * r.x + r.w), dy = 2 * int64_t(y) - (2 * r.y + r.h);
+    const int64_t away = dx * dx + dy * dy;
+    if (best >= 0 && away >= nearest) continue;
+    best = i;
+    nearest = away;
+  }
+  return best;
+}
+
+// ---- The state marks ----
+
+// A mark is a badge with a sign. Each state has a sign of its own, so it is read without its colour too.
+enum class Badge : uint8_t { CIRCLE, SQUARE, TRIANGLE };
+enum class Hue : uint8_t { OFF, ACCENT, BUSY, ALERT, GOOD, HOLLOW };  // HOLLOW: an outline on the card's colour
+// TRI: three corners. RECT: two corners, filled. LINE: from a,b to c,d. DISC: centre a,b, radius c. ARC: centre a,b,
+// radius c, from d*3 to e*3 degrees (LVGL's: 0 right, 90 down, clockwise). In units of a 16th of the mark's radius.
+enum class Op : uint8_t { TRI, RECT, LINE, DISC, ARC };
+struct Prim {
+  Op op;
+  int8_t a, b, c, d, e, f;
+};
+struct Mark {
+  char state;
+  Badge badge;
+  Hue hue;
+  const Prim *prims;
+  uint8_t count;
+  const char *text;  // a sign that is a letter, else nullptr
+};
+
+inline constexpr Prim RUNNING[] = {{Op::TRI, -5, -8, -5, 8, 9, 0}};
+inline constexpr Prim STOPPED[] = {{Op::RECT, -6, -6, 6, 6, 0, 0}};
+inline constexpr Prim FAULT[] = {{Op::RECT, -2, -11, 2, 3, 0, 0}, {Op::RECT, -2, 7, 2, 11, 0, 0}};
+inline constexpr Prim WARNING[] = {{Op::RECT, -2, -6, 2, 3, 0, 0}, {Op::RECT, -2, 6, 2, 9, 0, 0}};
+// The same for the small mark beside a value, in dark ink: a thicker stroke would run together there.
+inline constexpr Prim WARNING_MINI[] = {{Op::RECT, -1, -5, 1, 4, 0, 0}, {Op::RECT, -1, 9, 1, 11, 0, 0}};
+// A hand: three fingers, the palm and the thumb.
+inline constexpr Prim MANUAL[] = {{Op::RECT, -6, -9, -3, 2, 0, 0}, {Op::RECT, -1, -11, 2, 2, 0, 0},
+                                  {Op::RECT, 4, -9, 7, 2, 0, 0},   {Op::RECT, -6, 2, 7, 10, 0, 0},
+                                  {Op::TRI, -6, 9, -6, 3, -12, 0}};
+inline constexpr Prim HEATING[] = {{Op::DISC, 0, 4, 7, 0, 0, 0}, {Op::TRI, -6, 1, 6, 1, 1, -12}};
+inline constexpr Prim COOLING[] = {{Op::LINE, 0, -10, 0, 10, 0, 0}, {Op::LINE, -9, -5, 9, 5, 0, 0},
+                                   {Op::LINE, -9, 5, 9, -5, 0, 0}};
+// Half a flake that drips.
+inline constexpr Prim DEFROST[] = {{Op::LINE, 0, -11, 0, 0, 0, 0},  {Op::LINE, -9, -8, 0, 0, 0, 0},
+                                   {Op::LINE, 9, -8, 0, 0, 0, 0},   {Op::DISC, -6, 7, 2, 0, 0, 0},
+                                   {Op::DISC, 6, 7, 2, 0, 0, 0},    {Op::DISC, 0, 10, 2, 0, 0, 0}};
+inline constexpr Prim IDLE[] = {{Op::RECT, -6, -7, -2, 7, 0, 0}, {Op::RECT, 2, -7, 6, 7, 0, 0}};
+inline constexpr Prim POWER_OFF[] = {{Op::ARC, 0, 1, 8, 102, 78, 0}, {Op::LINE, 0, -10, 0, -1, 0, 0}};
+// A valve: its two halves, empty while it lets through, filled while it is shut.
+inline constexpr Prim VALVE_OPEN[] = {{Op::LINE, -10, -7, -10, 7, 0, 0}, {Op::LINE, -10, -7, 10, 7, 0, 0},
+                                      {Op::LINE, -10, 7, 10, -7, 0, 0},  {Op::LINE, 10, -7, 10, 7, 0, 0}};
+inline constexpr Prim VALVE_SHUT[] = {{Op::TRI, -11, -8, -11, 8, 0, 0}, {Op::TRI, 11, -8, 11, 8, 0, 0}};
+inline constexpr Prim BELL[] = {{Op::DISC, 0, -3, 6, 0, 0, 0}, {Op::RECT, -6, -3, 6, 4, 0, 0},
+                                {Op::RECT, -9, 4, 9, 7, 0, 0}, {Op::DISC, 0, 9, 2, 0, 0, 0}};
+
+template <int N> constexpr Mark mark_of(char state, Badge badge, Hue hue, const Prim (&prims)[N]) {
+  return {state, badge, hue, prims, N, nullptr};
+}
+inline constexpr Mark MARKS[] = {
+    mark_of('r', Badge::CIRCLE, Hue::GOOD, RUNNING),
+    mark_of('x', Badge::CIRCLE, Hue::OFF, STOPPED),
+    mark_of('f', Badge::SQUARE, Hue::ALERT, FAULT),
+    mark_of('w', Badge::TRIANGLE, Hue::BUSY, WARNING),
+    mark_of('m', Badge::SQUARE, Hue::ACCENT, MANUAL),
+    {'u', Badge::CIRCLE, Hue::HOLLOW, nullptr, 0, "?"},
+    mark_of('h', Badge::CIRCLE, Hue::BUSY, HEATING),
+    mark_of('c', Badge::CIRCLE, Hue::ACCENT, COOLING),
+    mark_of('d', Badge::CIRCLE, Hue::ACCENT, DEFROST),
+    mark_of('i', Badge::CIRCLE, Hue::OFF, IDLE),
+    mark_of('0', Badge::CIRCLE, Hue::HOLLOW, POWER_OFF),
+    mark_of('o', Badge::SQUARE, Hue::GOOD, VALVE_OPEN),
+    mark_of('z', Badge::SQUARE, Hue::OFF, VALVE_SHUT),
+};
+inline constexpr int MARK_COUNT = sizeof(MARKS) / sizeof(MARKS[0]);
+inline constexpr Mark BELL_QUIET = mark_of('A', Badge::CIRCLE, Hue::HOLLOW, BELL);
+inline constexpr Mark BELL_RINGS = mark_of('A', Badge::SQUARE, Hue::ALERT, BELL);
+
+inline constexpr Mark MINI_WARNING = mark_of('w', Badge::TRIANGLE, Hue::BUSY, WARNING_MINI);
+
+// The mark of a state; nullptr for '-'. A character the contract does not name is shown as not known, never as nothing.
+inline const Mark *mark_for(char state) {
+  if (state == '-') return nullptr;
+  const Mark *unknown = nullptr;
+  for (const Mark &m : MARKS) {
+    if (m.state == state) return &m;
+    if (m.state == 'u') unknown = &m;
+  }
+  return unknown;
+}
+
+// A 16th of `radius`, rounded, for a number of a Prim.
+constexpr int unit_px(int v, int radius) { return (v * radius + (v < 0 ? -8 : 8)) / 16; }
+
+// ---- Changes on the glass ----
+
+// LVGL keeps 32 changed areas of a screen and draws the whole glass when there are more. Above this many changed
+// elements the layer is redrawn as one area.
+static constexpr int MOST_AREAS = 12;
+
+// ---- The tile's memory price ----
+
+// Tessera's figures (a label 100 B, a block 80 B) and what they do not cover, for a 32-bit chip. Every element is drawn by
+// one callback of one object: a label for each of 120 values would cost 21 600 B, more than a tile may have.
+static constexpr int LABEL_PRICE = 100, BLOCK_PRICE = 80, EVENT_PRICE = 32, IMAGE_PRICE = 120;
+static constexpr int PLACE_PRICE = 80 + 64;   // the core's record of a picture's place and its address
+static constexpr int WORDS_PRICE = 2 * 320;   // the longest message and the longest line of the strip, in UTF-8
+inline constexpr int lvgl_bytes() {
+  return 3 * BLOCK_PRICE /* the place, the layer, the strip */ + EVENT_PRICE + IMAGE_PRICE + PLACE_PRICE +
+         3 * LABEL_PRICE /* size, message, strip */ + WORDS_PRICE;
+}
+// The view's members: the description, a TextFit for each element, and its pointers, numbers and flags.
+inline constexpr int member_bytes() { return int(sizeof(Doc)) + MAX_SLOTS * int(sizeof(TextFit)) + 384; }
+inline constexpr int estimated_bytes() { return lvgl_bytes() + member_bytes(); }
+
+}  // namespace display
+}  // namespace hvac_drawer

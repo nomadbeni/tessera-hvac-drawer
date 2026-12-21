@@ -9,8 +9,23 @@ tiles:
       e1: switch.kazan_kor1_szivattyu
       e2: binary_sensor.kazan_hiba
       e3: sensor.puffer_felso_homerseklet
+  - tile: picture
+    name: Boiler Circuit
+    sizes: [4x3]
+    entity: image.hvac_kazanhaz
 
 states:
+  # Attributes of docs/DISPLAY.md (invented data; the preview has no picture behind them).
+  image.hvac_kazanhaz:
+    state: "2026-12-20T10:00:00+00:00"
+    attributes:
+      fmt: 1
+      rev: "0123abcd"
+      n: 5
+      alt: "image.hvac_kazanhaz_vilagos"
+      d: ["1m8b4V1o1o2i1lVgo1o2i0rM8c5kFbo5keAkk14T7i4q1o1o", "1"]
+      v: ["54,2 °C|38,5 °C|||0"]
+      s: ["--rr-"]
   switch.kazan_kor1_szivattyu:
     state: "on"
   binary_sensor.kazan_hiba:

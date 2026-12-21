@@ -13,12 +13,29 @@
     "cancel": "Mégse",
     "confirm_q": "Kapcsolod: {name}?",
     "on": "Be",
-    "off": "Ki"
+    "off": "Ki",
+    "pic_no_entity": "Ez a csempe pontos mérete képpontban. A HVAC Drawer kártya szerkesztőjében válaszd a Kijelzőre küldést, add meg ezt a méretet, majd a Tesserában válaszd ki ehhez a csempéhez az új képentitást.",
+    "pic_bad_size": "Válassz nagyobb vagy kisebb csempét: a kép mindkét oldala 200 és 1280 képpont között lehet.",
+    "pic_no_data": "Várakozás a Home Assistantra...",
+    "pic_unavailable": "A kiválasztott entitás nem érhető el a Home Assistantban.",
+    "pic_not_ours": "Ez az entitás nem a HVAC Drawer integráció rajza. Azt a képentitást válaszd, amelyet a Kijelzőre küldés hozott létre (ne a világos képét).",
+    "pic_unknown_fmt": "Ehhez a rajzhoz újabb HVAC Drawer plugin kell: frissítsd a Tesserában.",
+    "pic_too_large": "A rajz túl nagy a kijelzőnek. Küldd el újra kevesebb értékkel.",
+    "pic_count": "A rajz hiányosan érkezett. Küldd el újra a kijelzőre.",
+    "pic_bad_data": "A rajz nem olvasható. Frissítsd az integrációt és a plugint, majd küldd el újra.",
+    "pic_unsupported": "Ez a kijelző nem mutat képet: csak az élő értékek látszanak.",
+    "pic_loading": "Kép betöltése...",
+    "pic_failed": "A kép nem érkezett meg.",
+    "pic_other_size": "Más méret, küldd el újra",
+    "tap_question": "Kapcsolod a megérintett elemet?",
+    "tap_sent": "Elküldve, várakozás a változásra...",
+    "tap_not_sent": "Nem ment el: nincs kapcsolat a Home Assistanttal.",
+    "tap_no_answer": "Nem látszik változás. Ha nem kapcsolt: engedélyezd az eszköznek a Home Assistant műveleteket (ESPHome integráció)."
   },
   "app": {
     "name": "HVAC Drawer",
-    "summary": "A HVAC Drawer kártyából exportált gépészeti folyamatábrák élő, érinthető megjelenítése ESP32 kijelzőkön.",
-    "tile_name": "Gépészeti séma",
+    "summary": "A HVAC Drawer kártya rajzait mutatja a kijelzőn: kész kép, fölötte élő értékek, állapotok és érintéses kapcsolás.",
+    "tile_name": "Gépészeti séma (régebbi módszer)",
     "tile_example": "Élő fűtőkör szivattyúval, kazánnal és hőmérsékletekkel",
     "card_name": "Gépészeti séma",
     "opt_schema": "Kompakt séma (hvac-tessera-v3), elemenként egy darab",
@@ -44,6 +61,9 @@
     "opt_animate": "Áramlásanimáció",
     "opt_animate_hint": "Az áramló csövek szaggatása másodpercenként lép. Alapból ki: a csempe rendesen állókép.",
     "opt_confirm": "Megerősítés kapcsolás előtt",
-    "opt_confirm_hint": "A kapcsolható szimbólumra vagy kártyasorra koppintás előbb felugró ablakban rákérdez."
+    "opt_confirm_hint": "A kapcsolható szimbólumra vagy kártyasorra koppintás előbb felugró ablakban rákérdez.",
+    "pic_tile_name": "Gépészeti rajz (kép)",
+    "pic_tile_example": "A rajzod képként, fölötte élő értékekkel",
+    "pic_card_name": "Gépészeti rajz"
   }
 }

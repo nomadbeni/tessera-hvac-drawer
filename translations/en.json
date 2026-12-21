@@ -13,12 +13,29 @@
     "cancel": "Cancel",
     "confirm_q": "Switch {name}?",
     "on": "On",
-    "off": "Off"
+    "off": "Off",
+    "pic_no_entity": "This is the size of this tile in pixels. In the HVAC Drawer card's editor choose Send to display, enter this size, then choose the new image entity for this tile in Tessera.",
+    "pic_bad_size": "Make this tile larger or smaller: each side of the picture has to be from 200 to 1280 pixels.",
+    "pic_no_data": "Waiting for Home Assistant...",
+    "pic_unavailable": "The chosen entity is not available in Home Assistant.",
+    "pic_not_ours": "This entity is not a drawing of the HVAC Drawer integration. Choose the image entity that Send to display made (not the light one).",
+    "pic_unknown_fmt": "This drawing needs a newer HVAC Drawer plugin: update it in Tessera.",
+    "pic_too_large": "The drawing is too large for the display. Send it again with fewer values.",
+    "pic_count": "The drawing came incomplete. Send it to the display again.",
+    "pic_bad_data": "The drawing cannot be read. Update the integration and the plugin, then send it again.",
+    "pic_unsupported": "This display shows no pictures: only the live values are drawn.",
+    "pic_loading": "Loading the picture...",
+    "pic_failed": "The picture did not come.",
+    "pic_other_size": "Other size, send it again",
+    "tap_question": "Switch the part you tapped?",
+    "tap_sent": "Sent, waiting for the change...",
+    "tap_not_sent": "Not sent: no connection to Home Assistant.",
+    "tap_no_answer": "No change seen. If nothing switched: allow this device to perform Home Assistant actions (ESPHome integration)."
   },
   "app": {
     "name": "HVAC Drawer",
-    "summary": "Displays compact mechanical schematics exported from the HVAC Drawer card with live states and touch control.",
-    "tile_name": "HVAC Schematic",
+    "summary": "Shows the drawings of the HVAC Drawer card on the display as a finished picture with live values, states and touch control over it.",
+    "tile_name": "HVAC Schematic (older method)",
     "tile_example": "Live heating circuit with pump, boiler and temperatures",
     "card_name": "HVAC Schematic",
     "opt_schema": "Compact schema (hvac-tessera-v3), one piece per item",
@@ -44,6 +61,9 @@
     "opt_animate": "Flow animation",
     "opt_animate_hint": "Flowing pipes step their dash pattern once a second. Off by default: a tile normally stands still.",
     "opt_confirm": "Ask before switching",
-    "opt_confirm_hint": "A tap on a switchable symbol or a card row first asks in a popup."
+    "opt_confirm_hint": "A tap on a switchable symbol or a card row first asks in a popup.",
+    "pic_tile_name": "HVAC drawing (picture)",
+    "pic_tile_example": "Your drawing as a picture, with live values over it",
+    "pic_card_name": "HVAC drawing"
   }
 }
