@@ -1,6 +1,6 @@
 #pragma once
 
-// The picture tile's part without LVGL or ESPHome (docs/DISPLAY.md, `hvac-display` 1): reads the attributes the
+// The picture tile's part without LVGL or ESPHome (docs/DISPLAY.md, `hvac-display` 2): reads the attributes the
 // `hvac_drawer` integration gives its image entity, and computes where everything stands. Pure functions, so
 // tests/test_display.cpp runs them on a computer. Whatever comes in is checked here: nothing in the attributes can
 // write outside a buffer or put a half character on the glass.
@@ -13,7 +13,7 @@
 namespace hvac_drawer {
 namespace display {
 
-static constexpr int FMT = 1;
+static constexpr int FMT = 2;           // with state colours; 1: a picture that stays the same
 static constexpr int MAX_SLOTS = 120;
 static constexpr int MAX_TAPS = 40;
 static constexpr int MAX_COORD = 1280;
@@ -97,6 +97,7 @@ struct Doc {
   int16_t width = 0, height = 0;
   uint8_t slot_count = 0, tap_count = 0;
   char rev[9] = {};
+  char pic[9] = {};             // the picture's version: its own in fmt 2 (a new one for every state colour), else `rev`
   char alt[ENTITY_BYTES] = {};  // the light picture's entity, "" for none
   Slot slots[MAX_SLOTS];
   Tap taps[MAX_TAPS];
@@ -109,7 +110,7 @@ struct Input {
   const char *state = nullptr;
   bool has_fmt = false;
   int fmt = 0;
-  const char *rev = nullptr, *alt = nullptr;
+  const char *rev = nullptr, *p = nullptr, *alt = nullptr;
   bool has_n = false;
   int n = 0;
   const char *const *d = nullptr, *const *v = nullptr, *const *s = nullptr;  // pieces, null for one that is no text
@@ -317,9 +318,11 @@ inline Issue load(const Input &in, char *scratch, size_t scratch_size, Doc &doc)
   if (!std::strcmp(in.state, "unavailable") || (!in.has_fmt && !std::strcmp(in.state, "unknown")))
     return no(Issue::UNAVAILABLE);
   if (!in.has_fmt) return no(Issue::NOT_OURS);
-  if (in.fmt != FMT) return no(Issue::UNKNOWN_FMT);
+  if (in.fmt < 1 || in.fmt > FMT) return no(Issue::UNKNOWN_FMT);
   if (!valid_rev(in.rev)) return no(Issue::BAD_REV);
   std::memcpy(doc.rev, in.rev, 9);
+  if (in.fmt >= 2 && !valid_rev(in.p)) return no(Issue::BAD_REV);
+  std::memcpy(doc.pic, in.fmt >= 2 ? in.p : in.rev, 9);
   if (valid_entity(in.alt)) std::snprintf(doc.alt, sizeof(doc.alt), "%s", in.alt);
   if (!in.has_n || in.n < 0 || in.n > MAX_SLOTS) return no(Issue::COUNT);
   Issue i = join(in.d, in.d_count, scratch, scratch_size < D_BYTES ? scratch_size : D_BYTES);
@@ -361,7 +364,7 @@ inline bool picture_url(const Doc &doc, const char *entity, bool dark, char *out
   if (size) out[0] = '\0';
   const char *id = !dark && doc.alt[0] ? doc.alt : entity;
   if (doc.issue != Issue::NONE || !valid_entity(id)) return false;
-  const int len = std::snprintf(out, size, "/api/image_proxy/%s?v=%s", id, doc.rev);
+  const int len = std::snprintf(out, size, "/api/image_proxy/%s?v=%s", id, doc.pic);
   if (len > 0 && static_cast<size_t>(len) < size) return true;
   if (size) out[0] = '\0';
   return false;

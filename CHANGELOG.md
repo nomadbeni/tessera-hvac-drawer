@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0
+
+- **Valódi kijelzőn még nincs kipróbálva.**
+- **A gépek az állapotuk színét veszik fel a képen**, mint a kártyán (pl. járó szivattyú, égő láng). A színezett képet a HVAC Drawer integráció 0.2.0 készíti; a plugin a kép új verzióját (`p`) kéri le, és a régi képet az új megérkezéséig kint hagyja. Az állapotjelek megmaradnak, így nem csak a szín mutatja az állapotot.
+- Adatformátum: `hvac-display` 2 (`docs/DISPLAY.md`). A színezés nélküli, régebbi küldeményt (`fmt` 1) továbbra is megjeleníti.
+
 ## 0.5.0
 
 - **Valódi kijelzőn még nincs kipróbálva**: az egységtesztek, a hivatalos plugin-ellenőrző és a firmware-fordítás futott le.

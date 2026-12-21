@@ -4,7 +4,7 @@ Natív LVGL **Tessera** plugin ESP32 érintőkijelzőkre, amely a [HVAC Drawer](
 
 Két csempe van benne:
 
-- **Gépészeti rajz (kép)**, az ajánlott módszer (0.5.0-tól): a kártyán megrajzolt ábra kész képként jelenik meg, fölötte az élő elemekkel. Egyetlen entitást kell kiválasztani. Kell hozzá a HVAC Drawer Home Assistant integrációja. **Valódi kijelzőn még nincs kipróbálva.**
+- **Gépészeti rajz (kép)**, az ajánlott módszer (0.5.0-tól): a kártyán megrajzolt ábra kész képként jelenik meg, fölötte az élő elemekkel. Egyetlen entitást kell kiválasztani. Kell hozzá a HVAC Drawer Home Assistant integrációja. A gépek az állapotuk színében látszanak (0.6.0-tól, az integráció 0.2.0 változatával). **Valódi kijelzőn még nincs kipróbálva.**
 - **Gépészeti séma (régebbi módszer)**: a plugin maga rajzolja ki a kártyából exportált szöveges sémát. Integráció nélkül működik, változatlanul.
 
 ## A képes csempe
@@ -94,7 +94,7 @@ A tárolóban minden kódot és leírást teljes egészében mesterséges intell
 
 The `schema` option is a text list (`multiple: 16`): paste the exported `v3;r=…` lines (each at most 64 characters, Tessera's text option limit) one per item, in order; the plugin joins them. The header carries the drawing's aspect ratio, so the schematic is drawn at one uniform, centred scale and taps are tested with the same mapping. Symbol alarms with the `u` flag and bells with `,u` also alarm when the entity is `unavailable` or `unknown`. An invalid schema draws nothing and shows its error code; the legacy `v1;…` format is no longer drawn (export again). Shared test vectors are verbatim copies of the card's `test/fixtures/tessera-v3-vectors.json` and the frozen `tessera-v2-vectors.json`, turned into C++ headers by `tools/gen_vectors.py`.
 
-Since 0.5.0 there is a second, recommended tile, **HVAC drawing (picture)**: the card sends a finished picture to the HVAC Drawer Home Assistant integration, and the plugin shows it at 1:1 with the live values, state marks, valve positions, still flow arrows and alarm bells drawn over it. Place the tile without an entity first: it shows its exact inner size in pixels. Enter that size in the card's **Send to display** dialog, then choose the new image entity for the tile. To switch things from the display, allow the device to perform Home Assistant actions in the ESPHome integration. The format is described in [`docs/DISPLAY.md`](docs/DISPLAY.md) (Hungarian). **Not yet tried on a real display.** The schematic tile described above keeps working and is now labelled as the older method.
+Since 0.5.0 there is a second, recommended tile, **HVAC drawing (picture)**: the card sends a finished picture to the HVAC Drawer Home Assistant integration, and the plugin shows it at 1:1 with the live values, state marks, valve positions, still flow arrows and alarm bells drawn over it. Place the tile without an entity first: it shows its exact inner size in pixels. Enter that size in the card's **Send to display** dialog, then choose the new image entity for the tile. To switch things from the display, allow the device to perform Home Assistant actions in the ESPHome integration. Machines take the colour of their state (since 0.6.0, with integration 0.2.0). The format is described in [`docs/DISPLAY.md`](docs/DISPLAY.md) (Hungarian). **Not yet tried on a real display.** The schematic tile described above keeps working and is now labelled as the older method.
 
 ### AI notice
 
