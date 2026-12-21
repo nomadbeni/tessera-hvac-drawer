@@ -843,7 +843,8 @@ class AlarmListPopup : public tessera::Popup {
     lv_obj_set_size(title_, c.width - c.corner, title_h);
     lv_obj_set_pos(title_, 0, 0);
     ui::set_text(title_, plugin_->text("alarm_list_title"));
-    body_ = ui::text_lines(c.parent, Font::BODY, theme::INK);
+    body_ = ui::text(c.parent, Font::BODY, theme::INK);
+    lv_label_set_long_mode(body_, LV_LABEL_LONG_WRAP);
     lv_obj_set_size(body_, c.width, ui::mm(30));
     lv_obj_set_pos(body_, 0, title_h + gap);
     ui::set_text(body_, lines_);
@@ -862,6 +863,7 @@ class AlarmListPopup : public tessera::Popup {
 
 // Opens on tap of a V value with trend:1 (fmt 3). Asks the integration via tessera::send()
 // for compacted history points (hvac_drawer/history) without exposing sensor entity_ids.
+// Draws the polyline directly via LV_EVENT_DRAW_MAIN so lv_chart is not needed.
 class TrendPopup : public tessera::Popup, public HvacDrawerPlugin::TrendListener {
  public:
   TrendPopup(HvacDrawerPlugin *plugin, const char *entity, const char *rev, int slot)
@@ -889,26 +891,22 @@ class TrendPopup : public tessera::Popup, public HvacDrawerPlugin::TrendListener
     lv_obj_set_size(status_, c.width, info_h);
     lv_obj_set_pos(status_, 0, by + key_h + gap);
     ui::set_text(status_, plugin_->text("trend_loading"));
-    chart_ = lv_chart_create(c.parent);
-    lv_chart_set_type(chart_, LV_CHART_TYPE_LINE);
-    lv_chart_set_point_count(chart_, 60);
-    lv_obj_set_size(chart_, c.width, ui::mm(28));
-    lv_obj_set_pos(chart_, 0, by + key_h + gap + info_h + ui::px(4));
-    lv_obj_set_style_bg_color(chart_, ui::color(theme::CARD), 0);
-    lv_obj_set_style_border_color(chart_, ui::color(theme::MUTED), 0);
-    lv_obj_set_style_border_width(chart_, 1, 0);
-    lv_obj_set_style_size(chart_, 0, 0, LV_PART_INDICATOR);
-    lv_obj_set_style_line_width(chart_, ui::px(2), LV_PART_ITEMS);
-    series_ = lv_chart_add_series(chart_, ui::color(theme::ACCENT), LV_CHART_AXIS_PRIMARY_Y);
+    plot_ = ui::block(c.parent, theme::CARD);
+    lv_obj_set_size(plot_, c.width, ui::mm(28));
+    lv_obj_set_pos(plot_, 0, by + key_h + gap + info_h + ui::px(4));
+    lv_obj_set_style_border_color(plot_, ui::color(theme::MUTED), 0);
+    lv_obj_set_style_border_width(plot_, 1, 0);
+    lv_obj_add_event_cb(plot_, draw_plot_cb, LV_EVENT_DRAW_MAIN, this);
     plugin_->set_trend_listener(this);
     request_history(24);
   }
   void on_theme() override {
     ui::set_color(title_, theme::INK);
     ui::set_color(status_, theme::MUTED);
-    if (chart_) {
-      lv_obj_set_style_bg_color(chart_, ui::color(theme::CARD), 0);
-      lv_obj_set_style_border_color(chart_, ui::color(theme::MUTED), 0);
+    if (plot_) {
+      lv_obj_set_style_bg_color(plot_, ui::color(theme::CARD), 0);
+      lv_obj_set_style_border_color(plot_, ui::color(theme::MUTED), 0);
+      lv_obj_invalidate(plot_);
     }
     paint_buttons();
   }
@@ -921,37 +919,66 @@ class TrendPopup : public tessera::Popup, public HvacDrawerPlugin::TrendListener
   void on_history(JsonObjectConst msg) override {
     if ((msg["re"] | 0u) != req_id_) return;
     if (!(msg["ok"] | false)) {
+      count_ = 0;
+      if (plot_) lv_obj_invalidate(plot_);
       ui::set_text(status_, plugin_->text("trend_no_data"));
       return;
     }
     JsonObjectConst res = msg["result"];
     const char *name = res["name"] | "";
     const char *unit = res["unit"] | "";
-    const float lo = res["min"] | 0.0f;
-    const float hi = res["max"] | 0.0f;
+    min_ = res["min"] | 0.0f;
+    max_ = res["max"] | 0.0f;
     if (name[0]) ui::set_text(title_, name);
     char info[96];
-    snprintf(info, sizeof(info), "min %.1f %s  /  max %.1f %s", lo, unit, hi, unit);
+    snprintf(info, sizeof(info), "min %.1f %s  /  max %.1f %s", min_, unit, max_, unit);
     ui::set_text(status_, info);
     JsonArrayConst pts = res["p"];
-    if (!chart_ || !series_ || pts.isNull() || pts.size() == 0) return;
-    const int n = static_cast<int>(pts.size() > 60 ? 60 : pts.size());
-    lv_chart_set_point_count(chart_, static_cast<uint32_t>(n));
-    const int y_lo = static_cast<int>(lo * 10.0f) - 1;
-    const int y_hi = static_cast<int>(hi * 10.0f) + 1;
-    lv_chart_set_range(chart_, LV_CHART_AXIS_PRIMARY_Y, y_lo, y_hi > y_lo ? y_hi : y_lo + 1);
-    for (int i = 0; i < n; ++i) {
-      if (pts[i].isNull()) {
-        lv_chart_set_value_by_id(chart_, series_, static_cast<uint32_t>(i), LV_CHART_POINT_NONE);
-      } else {
-        lv_chart_set_value_by_id(chart_, series_, static_cast<uint32_t>(i),
-                                 static_cast<int32_t>((pts[i] | 0.0f) * 10.0f));
+    count_ = 0;
+    if (!pts.isNull()) {
+      const int n = static_cast<int>(pts.size() > 60 ? 60 : pts.size());
+      for (int i = 0; i < n; ++i) {
+        has_[i] = !pts[i].isNull();
+        pts_[i] = has_[i] ? (pts[i] | 0.0f) : 0.0f;
       }
+      count_ = n;
     }
-    lv_chart_refresh(chart_);
+    if (plot_) lv_obj_invalidate(plot_);
   }
 
  private:
+  static void draw_plot_cb(lv_event_t *ev) {
+    auto *self = static_cast<TrendPopup *>(lv_event_get_user_data(ev));
+    lv_layer_t *layer = lv_event_get_layer(ev);
+    lv_obj_t *obj = static_cast<lv_obj_t *>(lv_event_get_target(ev));
+    if (!self || !layer || !obj || self->count_ < 2) return;
+    lv_area_t at;
+    lv_obj_get_coords(obj, &at);
+    const int pad = ui::px(6);
+    const int w = lv_area_get_width(&at) - 2 * pad;
+    const int h = lv_area_get_height(&at) - 2 * pad;
+    if (w <= 0 || h <= 0) return;
+    const float span = (self->max_ > self->min_) ? (self->max_ - self->min_) : 1.0f;
+    const bool flat = self->max_ <= self->min_;
+    Pen pen{layer};
+    const lv_color_t line_color = ui::color(theme::ACCENT);
+    const int stroke = ui::px(2) < 1 ? 1 : ui::px(2);
+    int prev_x = 0, prev_y = 0;
+    bool have_prev = false;
+    for (int i = 0; i < self->count_; ++i) {
+      if (!self->has_[i]) {
+        have_prev = false;
+        continue;
+      }
+      const int x = at.x1 + pad + (i * w) / (self->count_ - 1);
+      const float norm = flat ? 0.5f : (self->pts_[i] - self->min_) / span;
+      const int y = at.y2 - pad - static_cast<int>(norm * h);
+      if (have_prev) pen.line(prev_x, prev_y, x, y, stroke, line_color);
+      prev_x = x;
+      prev_y = y;
+      have_prev = true;
+    }
+  }
   void paint_buttons() {
     b1h_.paint(hours_ == 1 ? theme::ACCENT : theme::BUTTON, hours_ == 1 ? theme::ON_ACCENT : theme::INK);
     b24h_.paint(hours_ == 24 ? theme::ACCENT : theme::BUTTON, hours_ == 24 ? theme::ON_ACCENT : theme::INK);
@@ -973,10 +1000,13 @@ class TrendPopup : public tessera::Popup, public HvacDrawerPlugin::TrendListener
   int slot_;
   int hours_ = 24;
   uint32_t req_id_ = 0;
+  int count_ = 0;
+  float min_ = 0.0f, max_ = 0.0f;
+  float pts_[60] = {};
+  bool has_[60] = {};
   char entity_[ENTITY_BYTES] = {};
   char rev_[9] = {};
-  lv_obj_t *title_ = nullptr, *status_ = nullptr, *chart_ = nullptr;
-  lv_chart_series_t *series_ = nullptr;
+  lv_obj_t *title_ = nullptr, *status_ = nullptr, *plot_ = nullptr;
   PopupKey b1h_, b24h_, b7d_;
 };
 
