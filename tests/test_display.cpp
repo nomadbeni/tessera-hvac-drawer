@@ -260,7 +260,7 @@ static void test_grammar() {
   CHECK(parse(head + "T010101010M0101") == Issue::BAD_ORDER);
   {
     Doc sel;
-    CHECK(parse_description(head + "T010101012", sel) == Issue::NONE);
+    CHECK(parse_description((head + "T010101012").c_str(), sel) == Issue::NONE);
     CHECK(sel.tap_count == 1 && sel.taps[0].is_select && !sel.taps[0].confirm);
   }
   std::string many = head, taps = head;
