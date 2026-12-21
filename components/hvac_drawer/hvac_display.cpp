@@ -47,6 +47,14 @@ bool send_tap(const char *entity, const char *rev, int index) {
   return tessera::action(TAP_ACTION, entity, fields);
 }
 
+bool send_select(const char *entity, const char *rev, int index, const char *option) {
+  JsonDocument fields;
+  fields["rev"] = rev;
+  fields["index"] = index;
+  fields["option"] = option;
+  return tessera::action("hvac_drawer.select", entity, fields);
+}
+
 lv_area_t area_of(int x, int y, int w, int h) {
   lv_area_t a;
   a.x1 = x;
@@ -1007,9 +1015,125 @@ class TrendPopup : public tessera::Popup, public HvacDrawerPlugin::TrendListener
   PopupKey b1h_, b24h_, b7d_;
 };
 
+// Option picker popup for select / input_select tap areas (issue #52).
+class SelectPopup : public tessera::Popup, public HvacDrawerPlugin::SelectListener {
+ public:
+  SelectPopup(HvacDrawerPlugin *plugin, const char *entity, const char *rev, int index, const char *name = "")
+      : plugin_(plugin), index_(index) {
+    copy_str(entity_, sizeof(entity_), entity);
+    copy_str(rev_, sizeof(rev_), rev);
+    copy_str(name_, sizeof(name_), name ? name : "");
+  }
+  ~SelectPopup() override { plugin_->clear_select_listener(this); }
+  void open(const tessera::PopupContext &c) override {
+    parent_ = c.parent;
+    width_ = c.width;
+    const int title_h = ui::line_height(Font::TITLE);
+    title_ = ui::text(c.parent, Font::TITLE, theme::INK);
+    lv_obj_set_size(title_, c.width - c.corner, title_h);
+    lv_obj_set_pos(title_, 0, 0);
+    ui::set_text(title_, name_[0] ? name_ : plugin_->text("select_title"));
+    top_y_ = title_h + ui::px(10);
+    status_ = ui::text(c.parent, Font::BODY, theme::MUTED);
+    lv_obj_set_size(status_, c.width, ui::line_height(Font::BODY));
+    lv_obj_set_pos(status_, 0, top_y_);
+    ui::set_text(status_, plugin_->text("select_loading"));
+    plugin_->set_select_listener(this);
+    JsonDocument req;
+    req["ask"] = "hvac_drawer/options";
+    req["data"]["entity_id"] = entity_;
+    req["data"]["rev"] = rev_;
+    req["data"]["index"] = index_;
+    req_id_ = tessera::send(plugin_, req.as<JsonObjectConst>());
+    if (!req_id_) ui::set_text(status_, plugin_->text("select_no_options"));
+  }
+  void on_theme() override {
+    ui::set_color(title_, theme::INK);
+    ui::set_color(status_, theme::MUTED);
+    for (int i = 0; i < count_; ++i) {
+      const bool cur = std::strcmp(opts_[i], current_) == 0;
+      keys_[i].paint(cur ? theme::ACCENT : theme::BUTTON, cur ? theme::ON_ACCENT : theme::INK);
+    }
+  }
+  void on_options(JsonObjectConst msg) override {
+    if ((msg["re"] | 0u) != req_id_) return;
+    if (!(msg["ok"] | false)) {
+      ui::set_text(status_, plugin_->text("select_no_options"));
+      return;
+    }
+    JsonObjectConst res = msg["result"];
+    const char *name = res["name"] | "";
+    const char *cur = res["current"] | "";
+    if (name[0]) ui::set_text(title_, name);
+    copy_str(current_, sizeof(current_), cur);
+    JsonArrayConst arr = res["options"];
+    if (arr.isNull() || arr.size() == 0 || !parent_) {
+      ui::set_text(status_, plugin_->text("select_no_options"));
+      return;
+    }
+    show(status_, false);
+    const int gap = ui::px(8), key_h = ui::mm(9);
+    const int cols = 2;
+    const int key_w = (width_ - gap) / cols;
+    const int n = static_cast<int>(arr.size() > MAX_OPTS ? MAX_OPTS : arr.size());
+    count_ = 0;
+    for (int i = 0; i < n; ++i) {
+      const char *opt = arr[i] | "";
+      if (!opt[0]) continue;
+      copy_str(opts_[count_], sizeof(opts_[count_]), opt);
+      const bool active = std::strcmp(opts_[count_], current_) == 0;
+      keys_[count_].make(parent_, active ? theme::ACCENT : theme::BUTTON,
+                         active ? theme::ON_ACCENT : theme::INK, opts_[count_]);
+      const int col = count_ % cols;
+      const int row = count_ / cols;
+      keys_[count_].place(col * (key_w + gap), top_y_ + row * (key_h + gap), key_w, key_h);
+      ++count_;
+    }
+    if (!count_) {
+      show(status_, true);
+      ui::set_text(status_, plugin_->text("select_no_options"));
+    }
+  }
+  void on_tap() override {
+    if (done_) return;
+    const auto at = tessera::tap_point();
+    for (int i = 0; i < count_; ++i) {
+      if (keys_[i].hit(at.x, at.y)) {
+        done_ = true;
+        send_select(entity_, rev_, index_, opts_[i]);
+        tessera::close_popup(plugin_);
+        return;
+      }
+    }
+  }
+
+ private:
+  static constexpr int MAX_OPTS = 12;
+  HvacDrawerPlugin *plugin_;
+  int index_;
+  uint32_t req_id_ = 0;
+  int width_ = 0, top_y_ = 0, count_ = 0;
+  char entity_[ENTITY_BYTES] = {};
+  char rev_[9] = {};
+  char name_[NAME_BYTES] = {};
+  char current_[40] = {};
+  char opts_[MAX_OPTS][40] = {};
+  lv_obj_t *parent_ = nullptr, *title_ = nullptr, *status_ = nullptr;
+  PopupKey keys_[MAX_OPTS];
+  bool done_ = false;
+};
+
 bool PictureView::tap(int x, int y) {
   const int index = hit_tap(doc_, map_, x, y, finger());
   if (index >= 0) {
+    if (doc_.taps[index].is_select) {
+      HvacDrawerPlugin *plugin = plugin_;
+      const std::string entity = entity_, rev = doc_.rev, tname = doc_.taps[index].name;
+      tessera::show_popup(plugin_, [plugin, entity, rev, index, tname]() {
+        return new SelectPopup(plugin, entity.c_str(), rev.c_str(), index, tname.c_str());
+      }, tessera::PopupWidth::WIDE);
+      return true;
+    }
     if (!doc_.taps[index].confirm) {
       sent(index, send_tap(entity_, doc_.rev, index));
       return true;

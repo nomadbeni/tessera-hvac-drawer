@@ -97,6 +97,7 @@ struct Slot {
 struct Tap {
   int16_t x = 0, y = 0, w = 0, h = 0;
   bool confirm = false;
+  bool is_select = false;        // d 'T' flag == '2' (select / input_select picker popup)
   char name[NAME_BYTES] = {};   // optional short name from `tn`
 };
 struct Doc {
@@ -291,7 +292,9 @@ inline Issue parse_description(const char *d, Doc &doc) {
       t.y = number();
       t.w = number();
       t.h = number();
-      t.confirm = one("01") == '1';
+      const char tc = one("012");
+      t.confirm = tc == '1';
+      t.is_select = tc == '2';
       if (!bad) ++doc.tap_count;
     } else {
       if (kind != 'V' && kind != 'M' && kind != 'P' && kind != 'F' && kind != 'A') return Issue::BAD_RECORD;
