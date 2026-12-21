@@ -892,7 +892,7 @@ class TrendPopup : public tessera::Popup, public HvacDrawerPlugin::TrendListener
     lv_obj_set_pos(status_, 0, by + key_h + gap);
     ui::set_text(status_, plugin_->text("trend_loading"));
     plot_ = ui::block(c.parent, theme::CARD);
-    lv_obj_set_size(plot_, c.width, ui::mm(28));
+    lv_obj_set_size(plot_, c.width, ui::mm(48));
     lv_obj_set_pos(plot_, 0, by + key_h + gap + info_h + ui::px(4));
     lv_obj_set_style_border_color(plot_, ui::color(theme::MUTED), 0);
     lv_obj_set_style_border_width(plot_, 1, 0);
@@ -966,10 +966,7 @@ class TrendPopup : public tessera::Popup, public HvacDrawerPlugin::TrendListener
     int prev_x = 0, prev_y = 0;
     bool have_prev = false;
     for (int i = 0; i < self->count_; ++i) {
-      if (!self->has_[i]) {
-        have_prev = false;
-        continue;
-      }
+      if (!self->has_[i]) continue;
       const int x = at.x1 + pad + (i * w) / (self->count_ - 1);
       const float norm = flat ? 0.5f : (self->pts_[i] - self->min_) / span;
       const int y = at.y2 - pad - static_cast<int>(norm * h);
@@ -1052,7 +1049,7 @@ bool PictureView::tap(int x, int y) {
       const std::string entity = entity_, rev = doc_.rev;
       tessera::show_popup(plugin_, [plugin, entity, rev, i]() {
         return new TrendPopup(plugin, entity.c_str(), rev.c_str(), i);
-      });
+      }, tessera::PopupWidth::WIDE);
       return true;
     }
   }
