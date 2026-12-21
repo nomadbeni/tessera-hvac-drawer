@@ -24,6 +24,9 @@ using tessera::Tone;
 constexpr const char *TAP_ACTION = "hvac_drawer.tap";
 constexpr uint32_t ANSWER_MS = 10000;  // Home Assistant's answer to a tap, and the integration's own half second
 constexpr uint32_t NOTE_MS = 8000;     // how long the line about a tap stays
+// How long "no picture" from the app is not yet said after a new address: the app asks again by itself (a slow host),
+// and the answer to the address before may come after the new one was asked for.
+constexpr uint32_t PICTURE_GRACE_MS = 10000;
 
 // The text sizes of the contract: 0 small, 1 medium, 2 large.
 constexpr Font SIZES[3] = {Font::BODY, Font::BODY_LARGE, Font::HEADLINE};
@@ -286,9 +289,10 @@ class PictureView : private HvacDrawerPlugin::Asker {
     }
     if (other) {
       const bool new_rev = !was_drawn || std::strcmp(doc_.rev, next.rev) != 0;
+      // A frame stays on no tap area of another layout, also when a wrong `rev` did not say it changed.
+      if (new_rev || !same_layout(doc_, next)) pending_ = asking_ = -1;
       doc_ = next;
       if (new_rev) {
-        pending_ = asking_ = -1;
         // The elements belong to the new picture: the old one goes at once.
         if (place_) ui::set_picture(place_, "");
         picture_ = Picture::NONE;
@@ -317,6 +321,7 @@ class PictureView : private HvacDrawerPlugin::Asker {
       note("tap_no_answer");
     }
     if (note_key_ && now - note_ms_ >= NOTE_MS) note_key_ = nullptr;
+    if (picture_ == Picture::WAITING && none_seen_ && now - asked_ms_ >= PICTURE_GRACE_MS) picture_ = Picture::MISSING;
     place_layer();
     write_strip();
   }
@@ -333,7 +338,13 @@ class PictureView : private HvacDrawerPlugin::Asker {
 
   void on_picture(lv_obj_t *place, PictureState state) {
     if (!place_ || place != place_ || doc_.issue != Issue::NONE) return;
-    picture_ = state == PictureState::SHOWN ? Picture::SHOWN : state == PictureState::NONE ? Picture::MISSING : Picture::FAILED;
+    if (state == PictureState::NONE && esphome::millis() - asked_ms_ < PICTURE_GRACE_MS) {
+      // Not yet said: tick() does when no picture comes in time. The one shown before may be gone already.
+      none_seen_ = true;
+      picture_ = Picture::WAITING;
+    } else {
+      picture_ = state == PictureState::SHOWN ? Picture::SHOWN : state == PictureState::NONE ? Picture::MISSING : Picture::FAILED;
+    }
     place_layer();
     write_strip();
   }
@@ -446,6 +457,8 @@ class PictureView : private HvacDrawerPlugin::Asker {
     if (!picture_url(doc_, entity_, dark(), url, sizeof(url))) return;
     if (url_.size() && !std::strcmp(url_.c_str(), url) && picture_ != Picture::NONE) return;
     url_ = url;
+    asked_ms_ = esphome::millis();
+    none_seen_ = false;
     if (!quiet) picture_ = Picture::WAITING;
     ui::set_picture(place_, url, tessera::Fit::CONTAIN);
   }
@@ -523,7 +536,8 @@ class PictureView : private HvacDrawerPlugin::Asker {
     else if (picture_ == Picture::MISSING || picture_ == Picture::FAILED) words = plugin_->text("pic_failed");
     else if (note_size_ && (doc_.width != width_ || doc_.height != height_)) {
       char sizes[64];
-      snprintf(sizes, sizeof(sizes), ": %d×%d -> %d×%d", doc_.width, doc_.height, width_, height_);
+      snprintf(sizes, sizeof(sizes), ui::covers("×", Font::BODY) ? ": %d×%d -> %d×%d" : ": %dx%d -> %dx%d", doc_.width,
+               doc_.height, width_, height_);
       words = plugin_->text("pic_other_size") + std::string(sizes);
     }
     show(strip_, !words.empty());
@@ -679,11 +693,12 @@ class PictureView : private HvacDrawerPlugin::Asker {
   Metrics metrics_;
   Mapping map_;
   const char *note_key_ = nullptr;
-  uint32_t note_ms_ = 0, pending_ms_ = 0, seen_tap_ = 0;
+  uint32_t note_ms_ = 0, pending_ms_ = 0, seen_tap_ = 0, asked_ms_ = 0;
   int asking_ = -1;   // the tap area the popup asks about
   int pending_ = -1;  // the tap area that was sent and has no answer yet
   Picture picture_ = Picture::NONE;
   bool note_size_ = false;
+  bool none_seen_ = false;  // the app said "no picture" for this address while it was still new
   Issue blank_ = Issue::WAITING;  // what shows without an entity
   Doc doc_;
   TextFit fits_[MAX_SLOTS];
@@ -731,10 +746,14 @@ class TapPopup : public tessera::Popup {
     if (std::strcmp(rev, rev_) != 0) tessera::close_popup(plugin_);
   }
 
+  // Once only: a second tap before the core has closed the popup sends nothing again.
   void on_tap() override {
+    if (done_) return;
     const auto at = tessera::tap_point();
-    if (yes_.hit(at.x, at.y)) plugin_->tell_tap(entity_, rev_, index_, send_tap(entity_, rev_, index_));
-    else if (!cancel_.hit(at.x, at.y)) return;
+    const bool yes = yes_.hit(at.x, at.y);
+    if (!yes && !cancel_.hit(at.x, at.y)) return;
+    done_ = true;
+    if (yes) plugin_->tell_tap(entity_, rev_, index_, send_tap(entity_, rev_, index_));
     tessera::close_popup(plugin_);
   }
 
@@ -746,6 +765,7 @@ class TapPopup : public tessera::Popup {
   char rev_[9] = {};
   lv_obj_t *question_ = nullptr;
   PopupKey cancel_, yes_;
+  bool done_ = false;  // a key was tapped, the popup is closing
 };
 
 bool PictureView::tap(int x, int y) {

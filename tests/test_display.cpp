@@ -62,6 +62,12 @@ struct Attributes {
 
   // Loads with a scratch and a Doc of exactly the sizes the tile has, so a sanitizer sees any step beside them.
   std::unique_ptr<Doc> load_doc() const {
+    std::unique_ptr<Doc> doc(new Doc());
+    load_into(*doc);
+    return doc;
+  }
+  // The same into a Doc that may hold an earlier drawing.
+  void load_into(Doc &doc) const {
     auto pieces = [](const std::vector<std::string> &list) {
       std::vector<const char *> out;
       for (const auto &p : list) out.push_back(p.c_str());
@@ -86,10 +92,8 @@ struct Attributes {
     in.v_count = static_cast<int>(pv.size());
     in.s_count = static_cast<int>(ps.size());
     std::unique_ptr<char[]> scratch(new char[V_BYTES]);
-    std::unique_ptr<Doc> doc(new Doc());
-    const Issue issue = load(in, scratch.get(), V_BYTES, *doc);
-    CHECK(issue == doc->issue);
-    return doc;
+    const Issue issue = load(in, scratch.get(), V_BYTES, doc);
+    CHECK(issue == doc.issue);
   }
   Issue issue() const { return load_doc()->issue; }
 };
@@ -165,6 +169,12 @@ static void test_sample() {
     a.alt = alt;
     const auto one = a.load_doc();
     CHECK(one->issue == Issue::NONE && !one->alt[0]);
+    // Also in a Doc that held a drawing with a light picture.
+    Doc reused;
+    sample().load_into(reused);
+    CHECK(reused.issue == Issue::NONE && reused.alt[0]);
+    a.load_into(reused);
+    CHECK(reused.issue == Issue::NONE && !reused.alt[0]);
     CHECK(picture_url(*one, "image.hvac_kazanhaz", false, url, sizeof(url)) && std::strstr(url, "hvac_kazanhaz?v="));
   }
 }
@@ -295,6 +305,17 @@ static void test_text() {
   CHECK(copied("\xC0\x80") == "??" && copied("\xED\xA0\x80") == "???" && copied("\xF4\x90\x80\x80") == "????");
   CHECK(copied("abcdef", 4) == "…" || copied("abcdef", 4) == "abc" || copied("abcdef", 4) == "");
   CHECK(copied("abc", 1).empty());
+  // utf8_len reads no byte past its limit: here the buffer ends with the first byte of a character.
+  {
+    std::unique_ptr<char[]> one(new char[1]);
+    one[0] = '\xC3';
+    CHECK(utf8_len(one.get(), 1) == 0);
+    std::unique_ptr<char[]> euro(new char[3]);
+    std::memcpy(euro.get(), "\xE2\x82\xAC", 3);
+    CHECK(utf8_len(euro.get(), 2) == 0 && utf8_len(euro.get(), 3) == 3);
+    CHECK(utf8_len("a", 1) == 1 && utf8_len("\xF0\x9F\x94\xA5") == 4 && utf8_len("\xF0\x9F\x94\xA5", 3) == 0);
+    CHECK(copied(std::string("\xE2\x82\xAC", 2)) == "??");
+  }
   // A character cut by the "|" of the next text is broken, never joined with it.
   Slot slots[2];
   CHECK(split_texts("\xC2|\xB0", 2, slots) && !std::strcmp(slots[0].text, "?") && !std::strcmp(slots[1].text, "?"));
@@ -440,6 +461,17 @@ static void test_layout() {
   CHECK(rect_of(slot('A', 100, 100, 0, 0, '-', "0")).w == 2 * k.mark + 1);
   CHECK(rect_of(slot('A', 100, 100, 0, 0, 'f', "3")).w > 2 * k.mark + 1);
 
+  // A position bar keeps its width and stays on the picture, also where it starts on the right edge.
+  r = rect_of(slot('P', 10, 20, 60, 0, '-', "35"));
+  CHECK(r.x == 10 && r.y == 20 && r.w == 60 && r.h == k.bar);
+  r = rect_of(slot('P', 790, 20, 60, 0, '-', "35"));
+  CHECK(r.w == 2 * k.bar && r.x + r.w == 800);
+  r = rect_of(slot('P', 800, 20, 60, 0, '-', "35"));
+  CHECK(r.w == 2 * k.bar && r.x + r.w == 800 && r.x >= 0);
+  r = rect_of(slot('P', 800, 20, 0, 0, '-', "35"));
+  CHECK(r.w == 2 * k.bar && r.x + r.w == 800);
+  CHECK(rect_of(slot('P', 801, 20, 60, 0, '-', "35")).empty());
+
   CHECK(bar_fill(slot('P', 0, 0, 50, 0, '-', "0"), 50) == 0 && bar_fill(slot('P', 0, 0, 50, 0, '-', "100"), 50) == 50);
   CHECK(bar_fill(slot('P', 0, 0, 50, 0, '-', "50"), 50) == 25);
   CHECK(bar_fill(slot('P', 0, 0, 50, 0, '-', "1"), 20) == 1 && bar_fill(slot('P', 0, 0, 50, 0, '-', "99"), 20) == 19);
@@ -456,6 +488,13 @@ static void test_taps() {
   // At a quarter of the size an area is 12 px: a finger still finds it.
   const Mapping small = contain({0, 0, 307, 171}, 1228, 685);
   CHECK(hit_tap(*doc, small, 76 - 12, 51, 40) == 0 && hit_tap(*doc, small, 76 - 30, 51, 40) == -1);
+  // An area smaller than the contract's 48x48 (the integration refuses those) is no error here: on the glass it is a
+  // finger wide and high around its middle anyway.
+  Doc tiny = *doc;
+  tiny.taps[1] = Tap{600, 500, 1, 1, false};
+  const Rect t = tap_rect(m, tiny.taps[1], 40);
+  CHECK(t.w == 40 && t.h == 40 && t.x == 600 - 19 && t.y == 500 - 19);
+  CHECK(hit_tap(tiny, m, 615, 515, 40) == 1 && hit_tap(tiny, m, 621, 500, 40) == -1);
   Doc bad = *doc;
   bad.issue = Issue::COUNT;
   CHECK(hit_tap(bad, m, 290, 190, 40) == -1);

@@ -150,11 +150,13 @@ inline Issue join(const char *const *pieces, int count, char *out, size_t size) 
   return Issue::NONE;
 }
 
-// The length of the valid UTF-8 character at `p` (a NUL ends the text), 0 for a byte that starts none.
-inline int utf8_len(const char *p) {
+// The length of the valid UTF-8 character at `p` (a NUL ends the text), 0 for a byte that starts none. Reads at most
+// `max_len` bytes (at least one): a character longer than that is 0 too.
+inline int utf8_len(const char *p, std::ptrdiff_t max_len = 4) {
   const uint8_t *b = reinterpret_cast<const uint8_t *>(p);
   if (b[0] < 0x80) return 1;
   const int len = b[0] >= 0xC2 && b[0] <= 0xDF ? 2 : (b[0] & 0xF0) == 0xE0 ? 3 : b[0] >= 0xF0 && b[0] <= 0xF4 ? 4 : 0;
+  if (len > max_len) return 0;
   for (int i = 1; i < len; ++i)
     if ((b[i] & 0xC0) != 0x80) return 0;
   if (len == 3 && ((b[0] == 0xE0 && b[1] < 0xA0) || (b[0] == 0xED && b[1] > 0x9F))) return 0;  // overlong, surrogate
@@ -169,8 +171,7 @@ inline void copy_text(char *out, size_t size, const char *from, const char *to) 
   if (!size) return;
   size_t at = 0, cut = 0;  // `cut`: the end of the last character after which the dots still fit
   while (from < to) {
-    int len = utf8_len(from);
-    if (len > to - from) len = 0;
+    const int len = utf8_len(from, to - from);
     const size_t need = len ? static_cast<size_t>(len) : 1;
     if (at + need >= size) {
       at = cut;
@@ -307,6 +308,7 @@ inline Issue parse_description(const char *d, Doc &doc) {
 // also in doc.issue; with any issue nothing of the description may be drawn.
 inline Issue load(const Input &in, char *scratch, size_t scratch_size, Doc &doc) {
   auto no = [&doc](Issue i) { return doc.issue = i; };
+  doc.alt[0] = '\0';  // a Doc used before keeps no light picture of another drawing
   if (!in.chosen) return no(Issue::NO_ENTITY);
   if (in.wait && in.wait[0]) {
     if (!std::strcmp(in.wait, "too_large")) return no(Issue::TOO_LARGE);
@@ -495,9 +497,12 @@ inline Rect slot_rect(const Mapping &m, const Slot &s, const TextFit &f, const M
       r = {x - k.mark, y - k.mark, 2 * k.mark + 1, 2 * k.mark + 1};
       return r;
     case 'P':
+      // Within the picture's right edge, also at its least width: a bar that starts on the edge ends there.
       r = {x, y, map_len(m, s.w), k.bar};
       if (r.x + r.w > m.at.x + m.at.w) r.w = m.at.x + m.at.w - r.x;
       if (r.w < 2 * k.bar) r.w = 2 * k.bar;
+      if (r.x + r.w > m.at.x + m.at.w) r.x = m.at.x + m.at.w - r.w;
+      if (r.x < m.at.x) r.x = m.at.x;
       return r;
     case 'F':
       if (s.state != 'r') return r;

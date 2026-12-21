@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.1
+
+- **Valódi kijelzőn még nincs kipróbálva.**
+- Biztonsági javítások a képes csempében (#15):
+  - A megerősítő ablak **Kapcsolás** gombja egyszer küld: ha a Tessera az ablakot csak később zárja be, egy gyors második koppintás nem küldi el újra a `hvac_drawer.tap` kérést.
+  - Ha a rajz elemei vagy érintési területei máshová kerülnek, a kiemelő keret akkor is eltűnik, ha a `rev` (hibásan) nem változott.
+  - Ha az új kép címére a Tessera először azt feleli, hogy nincs kép (lassú gép, vagy az előző kép késve érkező válasza), a csempe 10 másodpercig még „Kép betöltése…” üzenetet mutat, és csak utána írja ki, hogy a kép nem érkezett meg. Eddig ez rövid ideig hibaüzenetként felvillanhatott.
+  - A „más méretre készült” sor `x` jelet ír, ahol a kijelző betűkészletében nincs `×` (mint a csempe saját méretkiírása).
+  - A szelepállás-sáv a kép jobb szélén kezdődő elemnél sem lóg ki a képből.
+  - Védelmi javítások a beolvasásban: a szöveg másolásakor a karakterhossz vizsgálata is csak a saját szövegén belül olvas (eddig a következő jelnél állt meg), és az újra használt leírás nem őrzi meg az előző rajz világos képét.
+- Új egységtesztek ezekre.
+
 ## 0.6.0
 
 - **Valódi kijelzőn még nincs kipróbálva.**
