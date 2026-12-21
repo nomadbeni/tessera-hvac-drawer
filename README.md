@@ -1,5 +1,7 @@
 # HVAC Drawer – Tessera Plugin
 
+> **Fontos:** ez a tároló **nem önálló termék**, hanem a [HVAC Drawer](https://github.com/nomadbeni/ha-hvac-drawer) kártya kiegészítő része. A fő kártya nélkül nem használható (a képes csempéhez a [HVAC Drawer integráció](https://github.com/nomadbeni/ha-hvac-drawer-integration) is szükséges; a régebbi sémacsempe is a kártyából exportált sémát igényli). Teljes képes funkcióleírás: [HVAC Drawer – `docs/FEATURES.md`](https://github.com/nomadbeni/ha-hvac-drawer/blob/main/docs/FEATURES.md).
+
 Natív LVGL **Tessera** plugin ESP32 érintőkijelzőkre, amely a [HVAC Drawer](https://github.com/nomadbeni/ha-hvac-drawer) Home Assistant Lovelace kártya szerkesztőjéből exportált kompakt gépészeti sémát (`hvac-tessera-v3`, a régi `v2` is olvasható) jeleníti meg élő állapotokkal és érintéses vezérléssel.
 
 Két csempe van benne:
@@ -91,6 +93,8 @@ A tárolóban minden kódot és leírást teljes egészében mesterséges intell
 ---
 
 ## English summary
+
+> **Important:** this repository is **not a standalone product**; it is a companion plugin of the [HVAC Drawer](https://github.com/nomadbeni/ha-hvac-drawer) card and cannot be used without it (the picture tile also requires the [HVAC Drawer integration](https://github.com/nomadbeni/ha-hvac-drawer-integration)). Full visual feature guide (Hungarian): [`docs/FEATURES.md`](https://github.com/nomadbeni/ha-hvac-drawer/blob/main/docs/FEATURES.md).
 
 **HVAC Drawer – Tessera Plugin** is an unofficial, MIT-licensed native LVGL plugin for [Tessera](https://github.com/MaxGramser/homeassistant_espscreen) ESP32 touch displays (Plugin API `0.31`). It renders compact `hvac-tessera-v3` mechanical schematics (the legacy `v2` still reads) exported from the [HVAC Drawer](https://github.com/nomadbeni/ha-hvac-drawer) Home Assistant Lovelace card, with live states for up to 18 entities (`e1`–`e18`), symbols at their own drawing size, alarm badges, tap-to-toggle control (`homeassistant.toggle`), and a full-screen detail card.
 
