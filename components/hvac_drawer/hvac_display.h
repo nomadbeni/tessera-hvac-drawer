@@ -183,7 +183,11 @@ inline int utf8_len(const char *p, std::ptrdiff_t max_len = 4) {
 // character a space, and a text longer than the buffer ends in "…".
 inline void copy_text(char *out, size_t size, const char *from, const char *to) {
   static constexpr size_t DOTS = 3;
-  if (!size) return;
+  if (!out || !size) return;
+  if (!from || !to) {
+    out[0] = '\0';
+    return;
+  }
   size_t at = 0, cut = 0;  // `cut`: the end of the last character after which the dots still fit
   while (from < to) {
     const int len = utf8_len(from, to - from);
@@ -204,6 +208,16 @@ inline void copy_text(char *out, size_t size, const char *from, const char *to) 
     if (at + DOTS < size) cut = at;
   }
   out[at] = '\0';
+}
+
+// Convenience overload for NUL-terminated strings.
+inline void copy_text(char *out, size_t size, const char *src) {
+  if (!out || !size) return;
+  if (!src) {
+    out[0] = '\0';
+    return;
+  }
+  copy_text(out, size, src, src + std::strlen(src));
 }
 
 // Cuts `v` at its "|" into the slots' texts. False when it does not hold exactly `n` of them.
@@ -808,44 +822,6 @@ inline const Mark *lag_mark(Lag lag) {
 static constexpr int MOST_AREAS = 12;
 
 // ---- Number setpoint stepping and formatting (#57) ----
-
-// UTF-8-safe truncation copy: never splits a multi-byte sequence across buffer end.
-inline void copy_utf8(char *dst, size_t dst_sz, const char *src) {
-  if (!dst || !dst_sz) return;
-  if (!src) {
-    dst[0] = '\0';
-    return;
-  }
-  const size_t max_len = dst_sz - 1;
-  size_t si = 0, di = 0;
-  while (src[si] != '\0') {
-    const uint8_t b = static_cast<uint8_t>(src[si]);
-    size_t seq = 1;
-    if ((b & 0x80) == 0) seq = 1;
-    else if ((b & 0xE0) == 0xC0) seq = 2;
-    else if ((b & 0xF0) == 0xE0) seq = 3;
-    else if ((b & 0xF8) == 0xF0) seq = 4;
-    else {
-      ++si;
-      continue;
-    }
-    if (di + seq > max_len) break;
-    bool ok = true;
-    for (size_t k = 1; k < seq; ++k) {
-      if ((static_cast<uint8_t>(src[si + k]) & 0xC0) != 0x80) {
-        ok = false;
-        break;
-      }
-    }
-    if (!ok) {
-      ++si;
-      continue;
-    }
-    for (size_t k = 0; k < seq; ++k) dst[di++] = src[si + k];
-    si += seq;
-  }
-  dst[di] = '\0';
-}
 
 // Decimal places needed to represent `step` cleanly (0..6).
 inline int number_decimals(double step) {
