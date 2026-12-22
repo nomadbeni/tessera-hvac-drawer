@@ -823,24 +823,59 @@ static constexpr int MOST_AREAS = 12;
 
 // ---- Number setpoint stepping and formatting (#57) ----
 
-// Decimal places needed to represent `step` cleanly (0..6).
+// Decimal places needed to represent `step` cleanly (0..MAX_NUMBER_DECIMALS).
+static constexpr int MAX_NUMBER_DECIMALS = 9;
+
 inline int number_decimals(double step) {
   if (!std::isfinite(step) || step <= 0.0) return 0;
-  double s = step;
-  for (int d = 0; d < 6; ++d) {
-    if (std::fabs(s - std::round(s)) < 1e-6) return d;
-    s *= 10.0;
+  double p10 = 1.0;
+  for (int d = 0; d < MAX_NUMBER_DECIMALS; ++d) {
+    const double s = step * p10;
+    const double r = std::round(s);
+    const double tol = std::fmin(1e-3, std::fmax(1e-10, 1e-12 * r));
+    if (r >= 1.0 && std::fabs(s - r) <= tol) return d;
+    p10 *= 10.0;
   }
-  return 6;
+  return MAX_NUMBER_DECIMALS;
 }
 
-// Steps `current` by `dir * step`, clamped to [min_v, max_v] and snapped to step precision.
+// Decimal places for displaying `val` given `step`: at least `number_decimals(step)`,
+// widened up to MAX_NUMBER_DECIMALS so off-grid initial values stay exact on screen.
+inline int format_decimals(double val, double step) {
+  const int base = number_decimals(step);
+  if (!std::isfinite(val)) return base;
+  const double av = std::fabs(val);
+  double p10 = 1.0;
+  for (int i = 0; i < base; ++i) p10 *= 10.0;
+  for (int d = base; d < MAX_NUMBER_DECIMALS; ++d) {
+    const double s = av * p10;
+    if (!std::isfinite(s)) return d;
+    const double r = std::round(s);
+    const double tol = std::fmin(1e-3, std::fmax(1e-10, 1e-12 * std::fmax(1.0, r)));
+    if (std::fabs(s - r) <= tol) return d;
+    p10 *= 10.0;
+  }
+  return MAX_NUMBER_DECIMALS;
+}
+
+// Steps `current` by `dir` grid steps from `min_v`, clamped to [min_v, max_v].
+// With `dir == 0`, clamps without snapping off-grid values to the step grid.
 inline double step_number(double current, int dir, double min_v, double max_v, double step) {
   if (!std::isfinite(min_v) || !std::isfinite(max_v) || max_v < min_v) return 0.0;
   const double st = (std::isfinite(step) && step > 0.0) ? step : 1.0;
   double v = std::isfinite(current) ? current : min_v;
-  if (dir != 0) {
-    const double idx = std::round((v - min_v) / st) + static_cast<double>(dir);
+  if (v < min_v) v = min_v;
+  if (v > max_v) v = max_v;
+  if (dir == 0) {
+    if (v == 0.0) v = 0.0;  // avoid -0.0
+    return v;
+  }
+  const double q = (v - min_v) / st;
+  if (!std::isfinite(q)) {
+    v = dir > 0 ? max_v : min_v;
+  } else {
+    const double eps = std::fmin(1e-3, std::fmax(1e-9, 1e-12 * std::fabs(q)));
+    const double idx = (dir > 0 ? std::floor(q + eps) : std::ceil(q - eps)) + static_cast<double>(dir);
     v = min_v + idx * st;
   }
   if (v < min_v) v = min_v;
@@ -848,7 +883,11 @@ inline double step_number(double current, int dir, double min_v, double max_v, d
   const int dec = number_decimals(st);
   double p10 = 1.0;
   for (int i = 0; i < dec; ++i) p10 *= 10.0;
-  v = std::round(v * p10) / p10;
+  if (st * p10 >= 0.5 && std::fabs(v) < 4.5e15 / p10) {
+    v = std::round(v * p10) / p10;
+    if (v < min_v) v = min_v;
+    if (v > max_v) v = max_v;
+  }
   if (v == 0.0) v = 0.0;  // avoid -0.0
   return v;
 }
@@ -859,12 +898,41 @@ inline void format_number(double val, double step, const char *unit, char *out, 
     out[0] = '\0';
     return;
   }
-  const int dec = number_decimals(step);
-  if (unit && unit[0]) {
-    std::snprintf(out, out_sz, "%.*f %s", dec, val, unit);
-  } else {
-    std::snprintf(out, out_sz, "%.*f", dec, val);
+  if (val == 0.0) val = 0.0;  // avoid "-0"
+  const int dec = format_decimals(val, step);
+  const int n = std::fabs(val) >= 1e18 ? std::snprintf(out, out_sz, "%.6g", val)
+                                       : std::snprintf(out, out_sz, "%.*f", dec, val);
+  if (n < 0) {
+    out[0] = '\0';
+    return;
   }
+  const size_t num_len = static_cast<size_t>(n);
+  if (num_len >= out_sz || !unit || !unit[0]) return;
+  const size_t rem = out_sz - num_len;
+  if (rem <= 2) return;
+  out[num_len] = ' ';
+  copy_text(out + num_len + 1, rem - 1, unit);
+  if (out[num_len + 1] == '\0') out[num_len] = '\0';
+}
+
+// Formats `min_v .. max_v [unit]` into `out` with UTF-8-safe truncation.
+inline void format_number_range(double min_v, double max_v, double step, const char *unit, char *out, size_t out_sz) {
+  if (!out || !out_sz) return;
+  if (!std::isfinite(min_v) || !std::isfinite(max_v)) {
+    out[0] = '\0';
+    return;
+  }
+  char lo[48], hi[64];
+  format_number(min_v, step, "", lo, sizeof(lo));
+  format_number(max_v, step, unit, hi, sizeof(hi));
+  const int n = std::snprintf(out, out_sz, "%s .. ", lo);
+  if (n < 0) {
+    out[0] = '\0';
+    return;
+  }
+  const size_t prefix = static_cast<size_t>(n);
+  if (prefix >= out_sz) return;
+  copy_text(out + prefix, out_sz - prefix, hi);
 }
 
 // ---- The tile's memory price ----
