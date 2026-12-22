@@ -613,9 +613,9 @@ static void test_files() {
     in_both(issue_key(Issue(i)));
     CHECK((std::string(issue_key(Issue(i))) == "pic_bad_data") == (issue_code(Issue(i))[0] != '\0'));
   }
-  // Every key the code names: the quoted words that start with pic_ or tap_.
+  // Every key the code names: the quoted words that start with pic_, tap_, select_, or number_.
   int keys = 0;
-  for (const char *start : {"\"pic_", "\"tap_"})
+  for (const char *start : {"\"pic_", "\"tap_", "\"select_", "\"number_"})
     for (size_t at = code.find(start); at != std::string::npos; at = code.find(start, at + 1), ++keys)
       in_both(code.substr(at + 1, code.find('"', at + 1) - at - 1));
   CHECK(keys > 8);
@@ -626,6 +626,9 @@ static void test_files() {
   CHECK(part.find("domains: [image]") != std::string::npos && part.find("pictures: 1") != std::string::npos);
   CHECK(part.find("attributes: [fmt, rev, p, n, alt, d, v, s, t, tn, an, a]") != std::string::npos);
   CHECK(manifest.find("- hvac_drawer.tap\n") != std::string::npos);
+  CHECK(manifest.find("- hvac_drawer.select\n") != std::string::npos);
+  CHECK(manifest.find("- hvac_drawer.set_number\n") != std::string::npos);
+  CHECK(manifest.find("- hvac_drawer/number\n") != std::string::npos);
   const int memory = std::atoi(part.c_str() + part.find("memory:") + 7);
   std::printf("test_display: estimated tile memory %d B (Doc %d B), manifest %d B\n", estimated_bytes(), int(sizeof(Doc)), memory);
   CHECK(memory >= estimated_bytes() && memory <= 16384);
@@ -653,6 +656,25 @@ int main() {
     const auto d = a.load_doc();
     CHECK(d->issue == Issue::NONE);
     CHECK(std::strcmp(d->pic, d->rev) == 0);
+  }
+  {
+    // #57: d 'T' flag '3' parses as is_number, step_number & format_number behave accurately.
+    Doc doc;
+    CHECK(parse_description("2b48cT0a0a1o1o3", doc) == Issue::NONE);
+    CHECK(doc.tap_count == 1);
+    CHECK(doc.taps[0].is_number && !doc.taps[0].is_select && !doc.taps[0].confirm);
+    CHECK(number_decimals(1.0) == 0);
+    CHECK(number_decimals(0.5) == 1);
+    CHECK(number_decimals(0.25) == 2);
+    CHECK(step_number(48.0, 1, 30.0, 65.0, 0.5) == 48.5);
+    CHECK(step_number(48.0, -1, 30.0, 65.0, 0.5) == 47.5);
+    CHECK(step_number(65.0, 1, 30.0, 65.0, 0.5) == 65.0);
+    CHECK(step_number(30.0, -1, 30.0, 65.0, 0.5) == 30.0);
+    char buf[48];
+    format_number(48.5, 0.5, "\xc2\xb0""C", buf, sizeof(buf));
+    CHECK(std::strcmp(buf, "48.5 \xc2\xb0""C") == 0);
+    format_number(20.0, 1.0, "", buf, sizeof(buf));
+    CHECK(std::strcmp(buf, "20") == 0);
   }
   if (g_failures) {
     std::printf("test_display: %d of %d checks FAILED\n", g_failures, g_checks);
