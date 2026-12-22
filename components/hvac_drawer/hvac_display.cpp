@@ -1159,7 +1159,7 @@ class NumberPopup : public tessera::Popup, public HvacDrawerPlugin::NumberListen
       : plugin_(plugin), index_(index) {
     copy_str(entity_, sizeof(entity_), entity);
     copy_str(rev_, sizeof(rev_), rev);
-    copy_utf8(name_, sizeof(name_), name ? name : "");
+    copy_text(name_, sizeof(name_), name);
   }
   ~NumberPopup() override { plugin_->clear_number_listener(this); }
   void open(const tessera::PopupContext &c) override {
@@ -1222,7 +1222,9 @@ class NumberPopup : public tessera::Popup, public HvacDrawerPlugin::NumberListen
     max_ = mx;
     step_ = (std::isfinite(st) && st > 0.0) ? st : 1.0;
     value_ = step_number(cur, 0, min_, max_, step_);
-    copy_utf8(unit_, sizeof(unit_), res["unit"] | "");
+    initial_ = value_;
+    changed_ = false;
+    copy_text(unit_, sizeof(unit_), res["unit"] | "");
 
     show(status_, false);
     const int gap = ui::px(8);
@@ -1237,10 +1239,8 @@ class NumberPopup : public tessera::Popup, public HvacDrawerPlugin::NumberListen
     lv_obj_set_size(range_label_, width_, range_h);
     lv_obj_set_pos(range_label_, 0, top_y_ + val_h + ui::px(4));
     lv_obj_set_style_text_align(range_label_, LV_TEXT_ALIGN_CENTER, 0);
-    char lo[32], hi[32], range_txt[80];
-    format_number(min_, step_, "", lo, sizeof(lo));
-    format_number(max_, step_, unit_, hi, sizeof(hi));
-    std::snprintf(range_txt, sizeof(range_txt), "%s .. %s", lo, hi);
+    char range_txt[128];
+    format_number_range(min_, max_, step_, unit_, range_txt, sizeof(range_txt));
     ui::set_text(range_label_, range_txt);
 
     const int keys_top = top_y_ + val_h + range_h + ui::px(14);
@@ -1271,13 +1271,21 @@ class NumberPopup : public tessera::Popup, public HvacDrawerPlugin::NumberListen
     if (done_ || !ready_) return;
     const auto at = tessera::tap_point();
     if (minus_key_.hit(at.x, at.y)) {
-      value_ = step_number(value_, -1, min_, max_, step_);
-      paint_value();
+      const double next = step_number(value_, -1, min_, max_, step_);
+      if (next != value_) {
+        value_ = next;
+        changed_ = value_ != initial_;
+        paint_value();
+      }
       return;
     }
     if (plus_key_.hit(at.x, at.y)) {
-      value_ = step_number(value_, 1, min_, max_, step_);
-      paint_value();
+      const double next = step_number(value_, 1, min_, max_, step_);
+      if (next != value_) {
+        value_ = next;
+        changed_ = value_ != initial_;
+        paint_value();
+      }
       return;
     }
     if (cancel_key_.hit(at.x, at.y)) {
@@ -1287,7 +1295,7 @@ class NumberPopup : public tessera::Popup, public HvacDrawerPlugin::NumberListen
     }
     if (save_key_.hit(at.x, at.y)) {
       done_ = true;
-      send_number(entity_, rev_, index_, value_);
+      if (changed_) send_number(entity_, rev_, index_, value_);
       tessera::close_popup(plugin_);
       return;
     }
@@ -1296,7 +1304,7 @@ class NumberPopup : public tessera::Popup, public HvacDrawerPlugin::NumberListen
  private:
   void paint_value() {
     if (!value_label_) return;
-    char buf[48];
+    char buf[64];
     format_number(value_, step_, unit_, buf, sizeof(buf));
     ui::set_text(value_label_, buf);
   }
@@ -1304,7 +1312,7 @@ class NumberPopup : public tessera::Popup, public HvacDrawerPlugin::NumberListen
   int index_;
   uint32_t req_id_ = 0;
   int width_ = 0, height_ = 0, top_y_ = 0;
-  double min_ = 0.0, max_ = 100.0, step_ = 1.0, value_ = 0.0;
+  double min_ = 0.0, max_ = 100.0, step_ = 1.0, value_ = 0.0, initial_ = 0.0;
   char entity_[ENTITY_BYTES] = {};
   char rev_[9] = {};
   char name_[NAME_BYTES] = {};
@@ -1313,6 +1321,7 @@ class NumberPopup : public tessera::Popup, public HvacDrawerPlugin::NumberListen
   lv_obj_t *value_label_ = nullptr, *range_label_ = nullptr;
   PopupKey minus_key_, plus_key_, cancel_key_, save_key_;
   bool ready_ = false;
+  bool changed_ = false;
   bool done_ = false;
 };
 

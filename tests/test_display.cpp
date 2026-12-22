@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <random>
 #include <set>
@@ -304,11 +305,31 @@ static void test_text() {
   CHECK(copied("🔥🔥🔥🔥") == "🔥🔥🔥…");
   CHECK(copied("áááááááá") == "áááááá…");
   CHECK(copied("a\tb\x01" "c\x7F") == "a b c ");
+  CHECK(copied("A\r\nB\x1F\x7F") == "A  B  ");
+  CHECK(copied(" ~") == " ~");
+  // Truncated multi-byte sequences (2, 3, and 4 bytes) never read past the end.
   CHECK(copied("\xC3") == "?" && copied("a\xC3") == "a?" && copied("\xC3" "a") == "?a");
-  CHECK(copied("\xB0" "C") == "?C" && copied("\xFF\xFE") == "??");
-  CHECK(copied("\xE2\x80") == "??" && copied("\xF0\x9F\x94") == "???");
-  CHECK(copied("\xC0\x80") == "??" && copied("\xED\xA0\x80") == "???" && copied("\xF4\x90\x80\x80") == "????");
-  CHECK(copied("abcdef", 4) == "…" || copied("abcdef", 4) == "abc" || copied("abcdef", 4) == "");
+  CHECK(copied("\xE2") == "?" && copied("\xE2\x80") == "??" && copied("\xE2\x82" "a") == "??a");
+  CHECK(copied("\xF0") == "?" && copied("\xF0\x9F") == "??" && copied("\xF0\x9F\x94") == "???" &&
+        copied("\xF0\x9F\x94" "a") == "???a");
+  // Invalid lead bytes (0xF5..0xFF) and lone continuation bytes (0x80..0xBF).
+  CHECK(copied("\x80") == "?" && copied("\xBF") == "?" && copied("\xB0" "C") == "?C");
+  CHECK(copied("\xF5\x80\x80\x80") == "????" && copied("\xF6\xF7\xFE\xFF") == "????");
+  // Overlong UTF-8 forms (C0/C1, E0 80..9F, F0 80..8F), surrogates (ED A0..BF), and > U+10FFFF (F4 90+).
+  CHECK(copied("\xC0\x80") == "??" && copied("\xC0\xAF") == "??" && copied("\xC1\xBF") == "??");
+  CHECK(copied("\xE0\x80\xAF") == "???" && copied("\xE0\x9F\xBF") == "???");
+  CHECK(copied("\xF0\x80\x80\xAF") == "????" && copied("\xF0\x8F\xBF\xBF") == "????");
+  CHECK(copied("\xED\xA0\x80") == "???" && copied("\xED\xBF\xBF") == "???");
+  CHECK(copied("\xF4\x90\x80\x80") == "????");
+  // Valid boundary codepoints around rejected ranges stay intact.
+  CHECK(copied("\xC2\x80") == "\xC2\x80" && copied("\xE0\xA0\x80") == "\xE0\xA0\x80");
+  CHECK(copied("\xED\x9F\xBF") == "\xED\x9F\xBF" && copied("\xEE\x80\x80") == "\xEE\x80\x80");
+  CHECK(copied("\xF0\x90\x80\x80") == "\xF0\x90\x80\x80" && copied("\xF4\x8F\xBF\xBF") == "\xF4\x8F\xBF\xBF");
+  // Small buffers (including smaller than the 3-byte ellipsis) never write out of bounds.
+  CHECK(copied("abcdef", 4) == "\xE2\x80\xA6");
+  CHECK(copied("a\xC2\xB0", 4) == "a\xC2\xB0" && copied("a\xC2\xB0" "C", 4) == "\xE2\x80\xA6");
+  CHECK(copied("\xC2\xB0", 3) == "\xC2\xB0" && copied("\xC2\xB0" "C", 3).empty());
+  CHECK(copied("a", 2) == "a" && copied("ab", 2).empty());
   CHECK(copied("abc", 1).empty());
   // utf8_len reads no byte past its limit: here the buffer ends with the first byte of a character.
   {
@@ -681,12 +702,197 @@ int main() {
     CHECK(std::strcmp(buf, "20") == 0);
     format_number(0.0001, 0.0001, "", buf, sizeof(buf));
     CHECK(std::strcmp(buf, "0.0001") == 0);
-    // K-5: copy_utf8 never splits a multi-byte UTF-8 sequence.
-    char ubuf[4];  // 3 bytes + NUL: "a" (1B) + "°" (2B) fits, "ab" (2B) + "°" (2B) drops "°".
-    copy_utf8(ubuf, sizeof(ubuf), "a\xc2\xb0""C");
-    CHECK(std::strcmp(ubuf, "a\xc2\xb0") == 0);
-    copy_utf8(ubuf, sizeof(ubuf), "ab\xc2\xb0""C");
-    CHECK(std::strcmp(ubuf, "ab") == 0);
+    // #29: NumberPopup uses copy_text (3-arg C-string overload) for name_ and unit_.
+    char ubuf[6];  // 5 bytes + NUL
+    copy_text(ubuf, sizeof(ubuf), "a\xC2\xB0" "C");
+    CHECK(std::strcmp(ubuf, "a\xC2\xB0" "C") == 0);
+    copy_text(ubuf, sizeof(ubuf), "ab\xC2\xB0" "CD");
+    CHECK(std::strcmp(ubuf, "ab\xE2\x80\xA6") == 0);
+    copy_text(ubuf, sizeof(ubuf), "a\xC2\xB0\xC2\xB0" "x");
+    CHECK(std::strcmp(ubuf, "a\xE2\x80\xA6") == 0);
+    char ubuf7[7];  // 6 bytes + NUL
+    copy_text(ubuf7, sizeof(ubuf7), "a\xC2\xB0\xC2\xB0" "x");
+    CHECK(std::strcmp(ubuf7, "a\xC2\xB0\xC2\xB0" "x") == 0);
+    copy_text(ubuf7, sizeof(ubuf7), "a\xC2\xB0\xC2\xB0" "xy");
+    CHECK(std::strcmp(ubuf7, "a\xC2\xB0\xE2\x80\xA6") == 0);
+    // Unit-sized buffer (20 B) and nullptr / empty / zero-size safety.
+    char unit[20];
+    copy_text(unit, sizeof(unit), static_cast<const char *>(nullptr));
+    CHECK(unit[0] == '\0');
+    copy_text(unit, sizeof(unit), "");
+    CHECK(unit[0] == '\0');
+    copy_text(unit, sizeof(unit), "\xC2\xB0\xC2\xB0\xC2\xB0\xC2\xB0\xC2\xB0\xC2\xB0\xC2\xB0\xC2\xB0\xC2\xB0\xC2\xB0");
+    CHECK(std::strcmp(unit, "\xC2\xB0\xC2\xB0\xC2\xB0\xC2\xB0\xC2\xB0\xC2\xB0\xC2\xB0\xC2\xB0\xE2\x80\xA6") == 0);
+    // Malformed UTF-8 through the 3-arg overload: truncated, bad lead/cont, overlong, surrogate, control.
+    copy_text(unit, sizeof(unit), "ok\xE2\x82");
+    CHECK(std::strcmp(unit, "ok??") == 0);
+    copy_text(unit, sizeof(unit), "\xF5\x80\xC0\xAF\xE0\x80\xAF\xED\xA0\x80");
+    CHECK(std::strcmp(unit, "??????????") == 0);
+    copy_text(unit, sizeof(unit), "m\t\x01" "s\x7F");
+    CHECK(std::strcmp(unit, "m  s ") == 0);
+    copy_text(static_cast<char *>(nullptr), 10, "abc");
+    char untouched[2] = {'Z', '\0'};
+    copy_text(untouched, 0, "abc");
+    CHECK(untouched[0] == 'Z' && untouched[1] == '\0');
+
+    // #30: tiny steps (< 1e-6), off-grid initial values, large ranges, and UTF-8-safe formatting.
+    const double nan_v = std::numeric_limits<double>::quiet_NaN();
+    const double inf_v = std::numeric_limits<double>::infinity();
+    CHECK(number_decimals(0.1) == 1 && number_decimals(0.2) == 1 && number_decimals(0.3) == 1);
+    CHECK(number_decimals(0.05) == 2 && number_decimals(0.01) == 2 && number_decimals(0.001) == 3);
+    CHECK(number_decimals(1e-6) == 6 && number_decimals(5e-6) == 6);
+    CHECK(number_decimals(1e-7) == 7 && number_decimals(5e-7) == 7);
+    CHECK(number_decimals(1e-8) == 8 && number_decimals(2.5e-7) == 8);
+    CHECK(number_decimals(1e-9) == 9 && number_decimals(1e-10) == MAX_NUMBER_DECIMALS);
+    CHECK(number_decimals(1e10 + 0.5) == 1 && number_decimals(1e12) == 0);
+    CHECK(number_decimals(0.0) == 0 && number_decimals(-0.5) == 0);
+    CHECK(number_decimals(nan_v) == 0 && number_decimals(inf_v) == 0);
+
+    CHECK(std::fabs(step_number(0.0, 1, 0.0, 1.0, 1e-7) - 1e-7) < 1e-15);
+    CHECK(std::fabs(step_number(1e-7, 1, 0.0, 1.0, 1e-7) - 2e-7) < 1e-15);
+    CHECK(std::fabs(step_number(1e-7, -1, 0.0, 1.0, 1e-7) - 0.0) < 1e-15);
+    CHECK(std::fabs(step_number(0.0, 1, 0.0, 1.0, 5e-7) - 5e-7) < 1e-15);
+    CHECK(std::fabs(step_number(0.0, 1, 0.0, 1.0, 1e-8) - 1e-8) < 1e-16);
+    CHECK(std::fabs(step_number(0.0, 1, 0.0, 1.0, 1e-9) - 1e-9) < 1e-17);
+    CHECK(std::fabs(step_number(0.0, 1, 0.0, 1.0, 1e-12) - 1e-12) < 1e-20);
+    format_number(1e-7, 1e-7, "", buf, sizeof(buf));
+    CHECK(std::strcmp(buf, "0.0000001") == 0);
+    format_number(5e-7, 5e-7, "", buf, sizeof(buf));
+    CHECK(std::strcmp(buf, "0.0000005") == 0);
+    format_number(1e-8, 1e-8, "", buf, sizeof(buf));
+    CHECK(std::strcmp(buf, "0.00000001") == 0);
+
+    // Off-grid initial values: dir == 0 clamps without snapping to the step grid; stepping lands on adjacent grid points.
+    CHECK(step_number(21.3, 0, 15.0, 30.0, 0.5) == 21.3);
+    CHECK(step_number(21.3, 0, 15.0, 30.0, 1.0) == 21.3);
+    CHECK(step_number(21.25, 0, 15.0, 30.0, 0.5) == 21.25);
+    CHECK(step_number(10.0, 0, 15.0, 30.0, 0.5) == 15.0);
+    CHECK(step_number(40.0, 0, 15.0, 30.0, 0.5) == 30.0);
+    CHECK(step_number(21.3, 1, 15.0, 30.0, 0.5) == 21.5);
+    CHECK(step_number(21.3, -1, 15.0, 30.0, 0.5) == 21.0);
+    CHECK(step_number(21.2, 1, 15.0, 30.0, 0.5) == 21.5);
+    CHECK(step_number(21.2, -1, 15.0, 30.0, 0.5) == 21.0);
+    CHECK(step_number(10.0, -1, 0.0, 10.0, 3.0) == 9.0);
+    CHECK(std::fabs(step_number(1e9, 1, 0.0, 2e9, 1e-6) - (1e9 + 1e-6)) < 1e-9);
+    CHECK(std::isfinite(step_number(1e300, 1, 0.0, 2e300, 1e-6)));
+    // R-4: large quotient stepping never stalls (e.g. step = 0.001 in [1e10, 1e11], 0.01 around 1e11, 1e-6 around 1e9).
+    {
+      std::mt19937_64 rng(20261222ULL);
+      std::uniform_int_distribution<int64_t> pick_k(10000000000000LL, 100000000000000LL);
+      for (int i = 0; i < 360; ++i) {
+        const double v = static_cast<double>(pick_k(rng)) * 0.001;
+        const double up = step_number(v, 1, 0.0, 2e11, 0.001);
+        const double dn = step_number(v, -1, 0.0, 2e11, 0.001);
+        CHECK(up > v && up <= 2e11);
+        CHECK(dn < v && dn >= 0.0);
+      }
+      std::uniform_int_distribution<int64_t> pick_k11(10000000000000LL, 20000000000000LL);
+      for (int i = 0; i < 60; ++i) {
+        const double v = static_cast<double>(pick_k11(rng)) * 0.01;
+        const double up = step_number(v, 1, 0.0, 3e11, 0.01);
+        const double dn = step_number(v, -1, 0.0, 3e11, 0.01);
+        CHECK(up > v && up <= 3e11);
+        CHECK(dn < v && dn >= 0.0);
+      }
+      std::uniform_int_distribution<int64_t> pick_k9(1000000000000000LL, 2000000000000000LL);
+      for (int i = 0; i < 60; ++i) {
+        const double v = static_cast<double>(pick_k9(rng)) * 1e-6;
+        const double up = step_number(v, 1, 0.0, 3e9, 1e-6);
+        const double dn = step_number(v, -1, 0.0, 3e9, 1e-6);
+        CHECK(up > v && up <= 3e9);
+        CHECK(dn < v && dn >= 0.0);
+      }
+      // Progress safeguard when step is below half a ULP of current, while still clamping at bounds.
+      CHECK(step_number(1e16, 1, 0.0, 2e16, 1.0) > 1e16 && step_number(1e16, 1, 0.0, 2e16, 1.0) <= 2e16);
+      CHECK(step_number(1e16, -1, 0.0, 2e16, 1.0) < 1e16 && step_number(1e16, -1, 0.0, 2e16, 1.0) >= 0.0);
+      CHECK(step_number(2e16, 1, 0.0, 2e16, 1.0) == 2e16);
+      CHECK(step_number(0.0, -1, 0.0, 2e16, 1.0) == 0.0);
+    }
+    // R-4: format_decimals avoids spurious noisy decimals at >= 1e14 while preserving genuine off-grid precision.
+    CHECK(format_decimals(1e14, 1.0) == 0);
+    CHECK(format_decimals(1e14, 0.001) == 3);
+    CHECK(format_decimals(std::nextafter(1e14, 2e14), 1.0) == 0);
+    CHECK(format_decimals(std::nextafter(1e14, 0.0), 1.0) == 0);
+    CHECK(format_decimals(std::nextafter(1e14, 2e14), 0.1) == 1);
+    CHECK(format_decimals(1e14 + 0.5, 1.0) == 1);
+    CHECK(format_decimals(1e15, 1.0) == 0);
+    CHECK(format_decimals(std::nextafter(1e15, 2e15), 1.0) == 0);
+    CHECK(format_decimals(21.3, 0.5) == 1 && format_decimals(21.25, 0.5) == 2);
+    CHECK(format_decimals(1.23456789, 1e-8) == 8 && format_decimals(1.23456789, 1.0) == 8);
+    format_number(1e14, 0.001, "", buf, sizeof(buf));
+    CHECK(std::strcmp(buf, "100000000000000.000") == 0);
+    format_number(std::nextafter(1e14, 2e14), 1.0, "", buf, sizeof(buf));
+    CHECK(std::strcmp(buf, "100000000000000") == 0);
+    format_number(21.3, 1.0, "\xC2\xB0" "C", buf, sizeof(buf));
+    CHECK(std::strcmp(buf, "21.3 \xC2\xB0" "C") == 0);
+    format_number(21.25, 0.5, "\xC2\xB0" "C", buf, sizeof(buf));
+    CHECK(std::strcmp(buf, "21.25 \xC2\xB0" "C") == 0);
+    format_number(2.77e-17, 0.1, "", buf, sizeof(buf));
+    CHECK(std::strcmp(buf, "0.0") == 0);
+    format_number(-0.0, 0.5, "", buf, sizeof(buf));
+    CHECK(std::strcmp(buf, "0.0") == 0);
+
+    // UTF-8-safe formatting and range buffers for extreme magnitudes and multi-byte units.
+    auto valid_utf8 = [](const char *s) {
+      for (const char *p = s; *p;) {
+        const int len = utf8_len(p);
+        if (len <= 0) return false;
+        p += len;
+      }
+      return true;
+    };
+    const char *unit12 = "\xC2\xB0\xC2\xB0\xC2\xB0\xC2\xB0\xC2\xB0\xC2\xB0";  // 12-byte UTF-8 unit
+    char small32[32];
+    format_number(1e11, 1e-6, unit12, small32, sizeof(small32));
+    CHECK(valid_utf8(small32));
+    CHECK(std::strcmp(small32, "100000000000.000000 \xC2\xB0\xC2\xB0\xC2\xB0\xC2\xB0\xE2\x80\xA6") == 0);
+    char wide64[64];
+    format_number(1e11, 1e-6, unit12, wide64, sizeof(wide64));
+    CHECK(valid_utf8(wide64));
+    CHECK(std::strcmp(wide64, "100000000000.000000 \xC2\xB0\xC2\xB0\xC2\xB0\xC2\xB0\xC2\xB0\xC2\xB0") == 0);
+
+    // Every tiny buffer size stays NUL-terminated, valid UTF-8, and never leaves a dangling trailing space.
+    for (size_t sz : {size_t(1), size_t(2), size_t(5), size_t(6), size_t(7), size_t(8), size_t(9), size_t(10), size_t(12)}) {
+      std::unique_ptr<char[]> tiny(new char[sz]);
+      format_number(12.5, 0.5, "\xC2\xB0" "C", tiny.get(), sz);
+      CHECK(std::memchr(tiny.get(), 0, sz) != nullptr);
+      CHECK(valid_utf8(tiny.get()));
+      const size_t nlen = std::strlen(tiny.get());
+      CHECK(nlen == 0 || tiny[nlen - 1] != ' ');
+    }
+    char tiny8[8], tiny9[9];
+    format_number(12.5, 0.5, "\xC2\xB0" "C", tiny8, sizeof(tiny8));
+    CHECK(std::strcmp(tiny8, "12.5") == 0);
+    format_number(12.5, 0.5, "\xC2\xB0" "C", tiny9, sizeof(tiny9));
+    CHECK(std::strcmp(tiny9, "12.5 \xC2\xB0" "C") == 0);
+
+    // Extreme magnitudes and non-finite inputs never overflow buffers.
+    format_number(1e300, 1e-6, "\xC2\xB0" "C", wide64, sizeof(wide64));
+    CHECK(valid_utf8(wide64) && std::strstr(wide64, "\xC2\xB0" "C") != nullptr);
+    format_number(nan_v, 0.5, "\xC2\xB0" "C", wide64, sizeof(wide64));
+    CHECK(wide64[0] == '\0');
+    format_number(inf_v, 0.5, "\xC2\xB0" "C", wide64, sizeof(wide64));
+    CHECK(wide64[0] == '\0');
+    format_number(12.5, 0.5, "C", static_cast<char *>(nullptr), 16);
+    format_number(12.5, 0.5, "C", untouched, 0);
+    CHECK(untouched[0] == 'Z' && untouched[1] == '\0');
+
+    // Range formatting: full large range fits in 128 B; forced small buffers stay valid UTF-8.
+    char range128[128];
+    format_number_range(0.0, 1e11, 1e-6, unit12, range128, sizeof(range128));
+    CHECK(valid_utf8(range128));
+    CHECK(std::strcmp(range128, "0.000000 .. 100000000000.000000 \xC2\xB0\xC2\xB0\xC2\xB0\xC2\xB0\xC2\xB0\xC2\xB0") == 0);
+    for (size_t sz : {size_t(1), size_t(6), size_t(16), size_t(28), size_t(40), size_t(44)}) {
+      std::unique_ptr<char[]> rtiny(new char[sz]);
+      format_number_range(0.0, 1e11, 1e-6, unit12, rtiny.get(), sz);
+      CHECK(std::memchr(rtiny.get(), 0, sz) != nullptr);
+      CHECK(valid_utf8(rtiny.get()));
+    }
+    format_number_range(nan_v, 10.0, 1.0, "C", range128, sizeof(range128));
+    CHECK(range128[0] == '\0');
+    format_number_range(0.0, 10.0, 1.0, "C", static_cast<char *>(nullptr), 16);
+    format_number_range(0.0, 10.0, 1.0, "C", untouched, 0);
+    CHECK(untouched[0] == 'Z' && untouched[1] == '\0');
   }
   if (g_failures) {
     std::printf("test_display: %d of %d checks FAILED\n", g_failures, g_checks);

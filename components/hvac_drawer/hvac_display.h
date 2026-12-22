@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 
 namespace hvac_drawer {
 namespace display {
@@ -183,7 +184,11 @@ inline int utf8_len(const char *p, std::ptrdiff_t max_len = 4) {
 // character a space, and a text longer than the buffer ends in "…".
 inline void copy_text(char *out, size_t size, const char *from, const char *to) {
   static constexpr size_t DOTS = 3;
-  if (!size) return;
+  if (!out || !size) return;
+  if (!from || !to) {
+    out[0] = '\0';
+    return;
+  }
   size_t at = 0, cut = 0;  // `cut`: the end of the last character after which the dots still fit
   while (from < to) {
     const int len = utf8_len(from, to - from);
@@ -204,6 +209,16 @@ inline void copy_text(char *out, size_t size, const char *from, const char *to) 
     if (at + DOTS < size) cut = at;
   }
   out[at] = '\0';
+}
+
+// Convenience overload for NUL-terminated strings.
+inline void copy_text(char *out, size_t size, const char *src) {
+  if (!out || !size) return;
+  if (!src) {
+    out[0] = '\0';
+    return;
+  }
+  copy_text(out, size, src, src + std::strlen(src));
 }
 
 // Cuts `v` at its "|" into the slots' texts. False when it does not hold exactly `n` of them.
@@ -809,62 +824,60 @@ static constexpr int MOST_AREAS = 12;
 
 // ---- Number setpoint stepping and formatting (#57) ----
 
-// UTF-8-safe truncation copy: never splits a multi-byte sequence across buffer end.
-inline void copy_utf8(char *dst, size_t dst_sz, const char *src) {
-  if (!dst || !dst_sz) return;
-  if (!src) {
-    dst[0] = '\0';
-    return;
-  }
-  const size_t max_len = dst_sz - 1;
-  size_t si = 0, di = 0;
-  while (src[si] != '\0') {
-    const uint8_t b = static_cast<uint8_t>(src[si]);
-    size_t seq = 1;
-    if ((b & 0x80) == 0) seq = 1;
-    else if ((b & 0xE0) == 0xC0) seq = 2;
-    else if ((b & 0xF0) == 0xE0) seq = 3;
-    else if ((b & 0xF8) == 0xF0) seq = 4;
-    else {
-      ++si;
-      continue;
-    }
-    if (di + seq > max_len) break;
-    bool ok = true;
-    for (size_t k = 1; k < seq; ++k) {
-      if ((static_cast<uint8_t>(src[si + k]) & 0xC0) != 0x80) {
-        ok = false;
-        break;
-      }
-    }
-    if (!ok) {
-      ++si;
-      continue;
-    }
-    for (size_t k = 0; k < seq; ++k) dst[di++] = src[si + k];
-    si += seq;
-  }
-  dst[di] = '\0';
-}
+// Decimal places needed to represent `step` cleanly (0..MAX_NUMBER_DECIMALS).
+static constexpr int MAX_NUMBER_DECIMALS = 9;
 
-// Decimal places needed to represent `step` cleanly (0..6).
 inline int number_decimals(double step) {
   if (!std::isfinite(step) || step <= 0.0) return 0;
-  double s = step;
-  for (int d = 0; d < 6; ++d) {
-    if (std::fabs(s - std::round(s)) < 1e-6) return d;
-    s *= 10.0;
+  double p10 = 1.0;
+  for (int d = 0; d < MAX_NUMBER_DECIMALS; ++d) {
+    const double s = step * p10;
+    const double r = std::round(s);
+    const double tol = std::fmax(1e-10, 4.0 * std::numeric_limits<double>::epsilon() * r);
+    if (r >= 1.0 && std::fabs(s - r) <= tol) return d;
+    p10 *= 10.0;
   }
-  return 6;
+  return MAX_NUMBER_DECIMALS;
 }
 
-// Steps `current` by `dir * step`, clamped to [min_v, max_v] and snapped to step precision.
+// Decimal places for displaying `val` given `step`: at least `number_decimals(step)`,
+// widened up to MAX_NUMBER_DECIMALS so off-grid initial values stay exact on screen.
+inline int format_decimals(double val, double step) {
+  const int base = number_decimals(step);
+  if (!std::isfinite(val)) return base;
+  const double av = std::fabs(val);
+  double p10 = 1.0;
+  for (int i = 0; i < base; ++i) p10 *= 10.0;
+  for (int d = base; d < MAX_NUMBER_DECIMALS; ++d) {
+    const double s = av * p10;
+    if (!std::isfinite(s)) return d;
+    const double r = std::round(s);
+    const double tol = std::fmax(1e-10, 4.0 * std::numeric_limits<double>::epsilon() * std::fmax(1.0, r));
+    if (std::fabs(s - r) <= tol) return d;
+    p10 *= 10.0;
+  }
+  return MAX_NUMBER_DECIMALS;
+}
+
+// Steps `current` by `dir` grid steps from `min_v`, clamped to [min_v, max_v].
+// With `dir == 0`, clamps without snapping off-grid values to the step grid.
 inline double step_number(double current, int dir, double min_v, double max_v, double step) {
   if (!std::isfinite(min_v) || !std::isfinite(max_v) || max_v < min_v) return 0.0;
   const double st = (std::isfinite(step) && step > 0.0) ? step : 1.0;
-  double v = std::isfinite(current) ? current : min_v;
-  if (dir != 0) {
-    const double idx = std::round((v - min_v) / st) + static_cast<double>(dir);
+  double cur = std::isfinite(current) ? current : min_v;
+  if (cur < min_v) cur = min_v;
+  if (cur > max_v) cur = max_v;
+  if (dir == 0) {
+    if (cur == 0.0) cur = 0.0;  // avoid -0.0
+    return cur;
+  }
+  double v = cur;
+  const double q = (cur - min_v) / st;
+  if (!std::isfinite(q)) {
+    v = dir > 0 ? max_v : min_v;
+  } else {
+    const double eps = std::fmin(0.25, std::fmax(1e-9, 8.0 * std::numeric_limits<double>::epsilon() * std::fabs(q)));
+    const double idx = (dir > 0 ? std::floor(q + eps) : std::ceil(q - eps)) + static_cast<double>(dir);
     v = min_v + idx * st;
   }
   if (v < min_v) v = min_v;
@@ -872,7 +885,20 @@ inline double step_number(double current, int dir, double min_v, double max_v, d
   const int dec = number_decimals(st);
   double p10 = 1.0;
   for (int i = 0; i < dec; ++i) p10 *= 10.0;
-  v = std::round(v * p10) / p10;
+  if (st * p10 >= 0.5 && std::fabs(v) < 4.5e15 / p10) {
+    v = std::round(v * p10) / p10;
+    if (v < min_v) v = min_v;
+    if (v > max_v) v = max_v;
+  }
+  if (dir > 0 && cur < max_v && v <= cur) {
+    v = cur + static_cast<double>(dir) * st;
+    if (v <= cur) v = std::nextafter(cur, max_v);
+    if (v > max_v) v = max_v;
+  } else if (dir < 0 && cur > min_v && v >= cur) {
+    v = cur + static_cast<double>(dir) * st;
+    if (v >= cur) v = std::nextafter(cur, min_v);
+    if (v < min_v) v = min_v;
+  }
   if (v == 0.0) v = 0.0;  // avoid -0.0
   return v;
 }
@@ -883,12 +909,41 @@ inline void format_number(double val, double step, const char *unit, char *out, 
     out[0] = '\0';
     return;
   }
-  const int dec = number_decimals(step);
-  if (unit && unit[0]) {
-    std::snprintf(out, out_sz, "%.*f %s", dec, val, unit);
-  } else {
-    std::snprintf(out, out_sz, "%.*f", dec, val);
+  if (val == 0.0) val = 0.0;  // avoid "-0"
+  const int dec = format_decimals(val, step);
+  const int n = std::fabs(val) >= 1e18 ? std::snprintf(out, out_sz, "%.6g", val)
+                                       : std::snprintf(out, out_sz, "%.*f", dec, val);
+  if (n < 0) {
+    out[0] = '\0';
+    return;
   }
+  const size_t num_len = static_cast<size_t>(n);
+  if (num_len >= out_sz || !unit || !unit[0]) return;
+  const size_t rem = out_sz - num_len;
+  if (rem <= 2) return;
+  out[num_len] = ' ';
+  copy_text(out + num_len + 1, rem - 1, unit);
+  if (out[num_len + 1] == '\0') out[num_len] = '\0';
+}
+
+// Formats `min_v .. max_v [unit]` into `out` with UTF-8-safe truncation.
+inline void format_number_range(double min_v, double max_v, double step, const char *unit, char *out, size_t out_sz) {
+  if (!out || !out_sz) return;
+  if (!std::isfinite(min_v) || !std::isfinite(max_v)) {
+    out[0] = '\0';
+    return;
+  }
+  char lo[48], hi[64];
+  format_number(min_v, step, "", lo, sizeof(lo));
+  format_number(max_v, step, unit, hi, sizeof(hi));
+  const int n = std::snprintf(out, out_sz, "%s .. ", lo);
+  if (n < 0) {
+    out[0] = '\0';
+    return;
+  }
+  const size_t prefix = static_cast<size_t>(n);
+  if (prefix >= out_sz) return;
+  copy_text(out + prefix, out_sz - prefix, hi);
 }
 
 // ---- The tile's memory price ----
