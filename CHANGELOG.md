@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.8.0
+
+- **Valódi kijelzőn még nincs kipróbálva.**
+- **Alapjel és számérték állítása a kijelzőről (`NumberPopup`, #57):** a `hvac-display` 3 `d` rekord `"3"` jelzője (`number` / `input_number` érintési terület) koppintásra felugró értékállító ablakot nyit (`hvac_drawer/number` WS lekéréssel, `−`/`+` léptetéssel a `min`–`max` tartományban `step` lépésközzel, akár 6 tizedesjegyig, UTF-8-biztos szövegvágással, **Mégse** / **Beállítás** gombbal a `hvac_drawer.set_number` művelethez).
+- Új jogosultságok a `tessera-plugin.yaml`-ban (`hvac_drawer.set_number`, `hvac_drawer/number`), magyar és angol fordítások, C++ egységtesztek és kijelzős próbalista 8. szakasz (`docs/KIJELZOS-PROBA.md`).
+- Közös szerződés (`docs/DISPLAY.md`): `tap_kinds` az info válaszban, frissítési sorrend (plugin → integráció → kártya), automatikus `select`/`number` érintés pontos feltétele és `set_number` hibakódok.
+
+## 0.7.0
+
+- **Valódi kijelzőn még nincs kipróbálva.**
+- **Közös formátum `hvac-display` 3:** elemnév (`tn`) a kapcsolási megerősítésnél, trendjel (`t`) a `V` értékeknél, riasztáslista (`an`/`a`) az `A` harangnál, `fmt` 3 `p` nélkül is elfogadható.
+- **Trend felugró ablak:** `PopupWidth::WIDE`, a rajzterület magassága a `PopupContext::height`-hez igazodik, folytonos `Pen::line()` grafikon (`hvac_drawer/history` WS).
+- **`select` / `input_select` opcióválasztó (#52):** `T` rekord `"2"` jelző, `SelectPopup` (2 oszlop, 64 B UTF-8 opciókeret, `hvac_drawer/options` WS és `hvac_drawer.select` művelet).
+- **Színváltós ikonok (#55):** színezett képen csak a kézi/hiba/figyelmeztetés/nem elérhető (`m`/`f`/`w`/`u`) jelek jelennek meg külön.
+
 ## 0.6.2
 
 - **Valódi kijelzőn még nincs kipróbálva.**
