@@ -666,15 +666,27 @@ int main() {
     CHECK(number_decimals(1.0) == 0);
     CHECK(number_decimals(0.5) == 1);
     CHECK(number_decimals(0.25) == 2);
+    CHECK(number_decimals(0.0001) == 4);
+    CHECK(number_decimals(0.0005) == 4);
     CHECK(step_number(48.0, 1, 30.0, 65.0, 0.5) == 48.5);
     CHECK(step_number(48.0, -1, 30.0, 65.0, 0.5) == 47.5);
     CHECK(step_number(65.0, 1, 30.0, 65.0, 0.5) == 65.0);
     CHECK(step_number(30.0, -1, 30.0, 65.0, 0.5) == 30.0);
+    CHECK(std::fabs(step_number(0.0, 1, 0.0, 1.0, 0.0001) - 0.0001) < 1e-9);
+    CHECK(std::fabs(step_number(0.0, 1, 0.0, 1.0, 0.0005) - 0.0005) < 1e-9);
     char buf[48];
     format_number(48.5, 0.5, "\xc2\xb0""C", buf, sizeof(buf));
     CHECK(std::strcmp(buf, "48.5 \xc2\xb0""C") == 0);
     format_number(20.0, 1.0, "", buf, sizeof(buf));
     CHECK(std::strcmp(buf, "20") == 0);
+    format_number(0.0001, 0.0001, "", buf, sizeof(buf));
+    CHECK(std::strcmp(buf, "0.0001") == 0);
+    // K-5: copy_utf8 never splits a multi-byte UTF-8 sequence.
+    char ubuf[4];  // 3 bytes + NUL: "a" (1B) + "°" (2B) fits, "ab" (2B) + "°" (2B) drops "°".
+    copy_utf8(ubuf, sizeof(ubuf), "a\xc2\xb0""C");
+    CHECK(std::strcmp(ubuf, "a\xc2\xb0") == 0);
+    copy_utf8(ubuf, sizeof(ubuf), "ab\xc2\xb0""C");
+    CHECK(std::strcmp(ubuf, "ab") == 0);
   }
   if (g_failures) {
     std::printf("test_display: %d of %d checks FAILED\n", g_failures, g_checks);

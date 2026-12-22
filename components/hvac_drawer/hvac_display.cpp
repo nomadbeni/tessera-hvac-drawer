@@ -1159,7 +1159,7 @@ class NumberPopup : public tessera::Popup, public HvacDrawerPlugin::NumberListen
       : plugin_(plugin), index_(index) {
     copy_str(entity_, sizeof(entity_), entity);
     copy_str(rev_, sizeof(rev_), rev);
-    copy_str(name_, sizeof(name_), name ? name : "");
+    copy_utf8(name_, sizeof(name_), name ? name : "");
   }
   ~NumberPopup() override { plugin_->clear_number_listener(this); }
   void open(const tessera::PopupContext &c) override {
@@ -1222,7 +1222,7 @@ class NumberPopup : public tessera::Popup, public HvacDrawerPlugin::NumberListen
     max_ = mx;
     step_ = (std::isfinite(st) && st > 0.0) ? st : 1.0;
     value_ = step_number(cur, 0, min_, max_, step_);
-    copy_str(unit_, sizeof(unit_), res["unit"] | "");
+    copy_utf8(unit_, sizeof(unit_), res["unit"] | "");
 
     show(status_, false);
     const int gap = ui::px(8);

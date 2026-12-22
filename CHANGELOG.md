@@ -1,5 +1,10 @@
 # Changelog
 
+## Kiadatlan
+
+- **Valódi kijelzőn még nincs kipróbálva.**
+- **Alapjel és számérték állítása a kijelzőről (`NumberPopup`, #57):** a `hvac-display` 3 `d` rekord `"3"` jelzője (`number` / `input_number` érintési terület) koppintásra felugró értékállító ablakot nyit (`hvac_drawer/number` WS lekéréssel, `−`/`+` léptetéssel a `min`–`max` tartományban `step` lépésközzel, akár 6 tizedesjegyig, UTF-8-biztos mértékegység-vágással, **Mégse** / **Beállítás** gombbal a `hvac_drawer.set_number` művelethez). Új jogosultságok a `tessera-plugin.yaml`-ban (`hvac_drawer.set_number`, `hvac_drawer/number`), HU/EN fordítások, C++ egységtesztek és kijelzős próbalista-pont (`docs/KIJELZOS-PROBA.md`).
+
 ## 0.6.2
 
 - **Valódi kijelzőn még nincs kipróbálva.**

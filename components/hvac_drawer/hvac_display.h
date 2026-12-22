@@ -809,15 +809,53 @@ static constexpr int MOST_AREAS = 12;
 
 // ---- Number setpoint stepping and formatting (#57) ----
 
-// Decimal places needed to represent `step` cleanly (0..3).
+// UTF-8-safe truncation copy: never splits a multi-byte sequence across buffer end.
+inline void copy_utf8(char *dst, size_t dst_sz, const char *src) {
+  if (!dst || !dst_sz) return;
+  if (!src) {
+    dst[0] = '\0';
+    return;
+  }
+  const size_t max_len = dst_sz - 1;
+  size_t si = 0, di = 0;
+  while (src[si] != '\0') {
+    const uint8_t b = static_cast<uint8_t>(src[si]);
+    size_t seq = 1;
+    if ((b & 0x80) == 0) seq = 1;
+    else if ((b & 0xE0) == 0xC0) seq = 2;
+    else if ((b & 0xF0) == 0xE0) seq = 3;
+    else if ((b & 0xF8) == 0xF0) seq = 4;
+    else {
+      ++si;
+      continue;
+    }
+    if (di + seq > max_len) break;
+    bool ok = true;
+    for (size_t k = 1; k < seq; ++k) {
+      if ((static_cast<uint8_t>(src[si + k]) & 0xC0) != 0x80) {
+        ok = false;
+        break;
+      }
+    }
+    if (!ok) {
+      ++si;
+      continue;
+    }
+    for (size_t k = 0; k < seq; ++k) dst[di++] = src[si + k];
+    si += seq;
+  }
+  dst[di] = '\0';
+}
+
+// Decimal places needed to represent `step` cleanly (0..6).
 inline int number_decimals(double step) {
   if (!std::isfinite(step) || step <= 0.0) return 0;
   double s = step;
-  for (int d = 0; d < 3; ++d) {
+  for (int d = 0; d < 6; ++d) {
     if (std::fabs(s - std::round(s)) < 1e-6) return d;
     s *= 10.0;
   }
-  return 3;
+  return 6;
 }
 
 // Steps `current` by `dir * step`, clamped to [min_v, max_v] and snapped to step precision.
