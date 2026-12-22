@@ -39,6 +39,10 @@
     "select_title": "Choose an option",
     "select_loading": "Loading options...",
     "select_no_options": "No options available.",
+    "number_title": "Set value",
+    "number_loading": "Loading value...",
+    "number_unavailable": "Value is not available.",
+    "number_save": "Set",
     "tap_sent": "Sent, waiting for the change...",
     "tap_not_sent": "Not sent: no connection to Home Assistant.",
     "tap_no_answer": "No change seen. If nothing switched: allow this device to perform Home Assistant actions (ESPHome integration)."

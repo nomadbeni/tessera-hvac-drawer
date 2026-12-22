@@ -55,6 +55,14 @@ bool send_select(const char *entity, const char *rev, int index, const char *opt
   return tessera::action("hvac_drawer.select", entity, fields);
 }
 
+bool send_number(const char *entity, const char *rev, int index, double value) {
+  JsonDocument fields;
+  fields["rev"] = rev;
+  fields["index"] = index;
+  fields["value"] = value;
+  return tessera::action("hvac_drawer.set_number", entity, fields);
+}
+
 lv_area_t area_of(int x, int y, int w, int h) {
   lv_area_t a;
   a.x1 = x;
@@ -1144,6 +1152,170 @@ class SelectPopup : public tessera::Popup, public HvacDrawerPlugin::SelectListen
   bool done_ = false;
 };
 
+// Numeric setpoint adjuster popup for number / input_number tap areas (issue #57).
+class NumberPopup : public tessera::Popup, public HvacDrawerPlugin::NumberListener {
+ public:
+  NumberPopup(HvacDrawerPlugin *plugin, const char *entity, const char *rev, int index, const char *name = "")
+      : plugin_(plugin), index_(index) {
+    copy_str(entity_, sizeof(entity_), entity);
+    copy_str(rev_, sizeof(rev_), rev);
+    copy_utf8(name_, sizeof(name_), name ? name : "");
+  }
+  ~NumberPopup() override { plugin_->clear_number_listener(this); }
+  void open(const tessera::PopupContext &c) override {
+    parent_ = c.parent;
+    width_ = c.width;
+    height_ = c.height;
+    const int title_h = ui::line_height(Font::TITLE);
+    title_ = ui::text(c.parent, Font::TITLE, theme::INK);
+    lv_obj_set_size(title_, c.width - c.corner, title_h);
+    lv_obj_set_pos(title_, 0, 0);
+    ui::set_text(title_, name_[0] ? name_ : plugin_->text("number_title"));
+    top_y_ = title_h + ui::px(10);
+    status_ = ui::text(c.parent, Font::BODY, theme::MUTED);
+    lv_obj_set_size(status_, c.width, ui::line_height(Font::BODY));
+    lv_obj_set_pos(status_, 0, top_y_);
+    ui::set_text(status_, plugin_->text("number_loading"));
+    plugin_->set_number_listener(this);
+    JsonDocument req;
+    req["ask"] = "hvac_drawer/number";
+    req["data"]["entity_id"] = entity_;
+    req["data"]["rev"] = rev_;
+    req["data"]["index"] = index_;
+    req_id_ = tessera::send(plugin_, req.as<JsonObjectConst>());
+    if (!req_id_) ui::set_text(status_, plugin_->text("number_unavailable"));
+  }
+  void on_theme() override {
+    ui::set_color(title_, theme::INK);
+    ui::set_color(status_, theme::MUTED);
+    if (value_label_) ui::set_color(value_label_, theme::INK);
+    if (range_label_) ui::set_color(range_label_, theme::MUTED);
+    if (ready_) {
+      minus_key_.paint(theme::BUTTON, theme::INK);
+      plus_key_.paint(theme::BUTTON, theme::INK);
+      cancel_key_.paint(theme::BUTTON, theme::INK);
+      save_key_.paint(theme::ACCENT, theme::ON_ACCENT);
+    }
+  }
+  void on_number(JsonObjectConst msg) override {
+    if (ready_ || (msg["re"] | 0u) != req_id_) return;
+    if (!(msg["ok"] | false) || !parent_) {
+      ui::set_text(status_, plugin_->text("number_unavailable"));
+      return;
+    }
+    JsonObjectConst res = msg["result"];
+    const char *name = res["name"] | "";
+    if (name[0]) ui::set_text(title_, name);
+    if (res["current"].isNull() || res["min"].isNull() || res["max"].isNull()) {
+      ui::set_text(status_, plugin_->text("number_unavailable"));
+      return;
+    }
+    const double cur = res["current"].as<double>();
+    const double mn = res["min"].as<double>();
+    const double mx = res["max"].as<double>();
+    const double st = res["step"] | 1.0;
+    if (!std::isfinite(cur) || !std::isfinite(mn) || !std::isfinite(mx) || !(mx > mn)) {
+      ui::set_text(status_, plugin_->text("number_unavailable"));
+      return;
+    }
+    min_ = mn;
+    max_ = mx;
+    step_ = (std::isfinite(st) && st > 0.0) ? st : 1.0;
+    value_ = step_number(cur, 0, min_, max_, step_);
+    copy_utf8(unit_, sizeof(unit_), res["unit"] | "");
+
+    show(status_, false);
+    const int gap = ui::px(8);
+    const int val_h = ui::line_height(Font::VALUE);
+    const int range_h = ui::line_height(Font::BODY);
+    value_label_ = ui::text(parent_, Font::VALUE, theme::INK);
+    lv_obj_set_size(value_label_, width_, val_h);
+    lv_obj_set_pos(value_label_, 0, top_y_);
+    lv_obj_set_style_text_align(value_label_, LV_TEXT_ALIGN_CENTER, 0);
+
+    range_label_ = ui::text(parent_, Font::BODY, theme::MUTED);
+    lv_obj_set_size(range_label_, width_, range_h);
+    lv_obj_set_pos(range_label_, 0, top_y_ + val_h + ui::px(4));
+    lv_obj_set_style_text_align(range_label_, LV_TEXT_ALIGN_CENTER, 0);
+    char lo[32], hi[32], range_txt[80];
+    format_number(min_, step_, "", lo, sizeof(lo));
+    format_number(max_, step_, unit_, hi, sizeof(hi));
+    std::snprintf(range_txt, sizeof(range_txt), "%s .. %s", lo, hi);
+    ui::set_text(range_label_, range_txt);
+
+    const int keys_top = top_y_ + val_h + range_h + ui::px(14);
+    const int avail_h = height_ - keys_top;
+    const int want_h = ui::mm(10);
+    int key_h = want_h;
+    if (avail_h > 0) {
+      const int fit_h = (avail_h - gap) / 2;
+      if (fit_h < key_h) key_h = fit_h > ui::mm(6) ? fit_h : (fit_h > 0 ? fit_h : ui::mm(6));
+    }
+    const int key_w = (width_ - gap) / 2;
+    const char *minus_txt = ui::covers("\xe2\x88\x92", Font::BODY_LARGE) ? "\xe2\x88\x92" : "-";
+    minus_key_.make(parent_, theme::BUTTON, theme::INK, minus_txt);
+    minus_key_.place(0, keys_top, key_w, key_h);
+    plus_key_.make(parent_, theme::BUTTON, theme::INK, "+");
+    plus_key_.place(key_w + gap, keys_top, key_w, key_h);
+
+    const int row2_y = keys_top + key_h + gap;
+    cancel_key_.make(parent_, theme::BUTTON, theme::INK, plugin_->text("cancel"));
+    cancel_key_.place(0, row2_y, key_w, key_h);
+    save_key_.make(parent_, theme::ACCENT, theme::ON_ACCENT, plugin_->text("number_save"));
+    save_key_.place(key_w + gap, row2_y, key_w, key_h);
+
+    ready_ = true;
+    paint_value();
+  }
+  void on_tap() override {
+    if (done_ || !ready_) return;
+    const auto at = tessera::tap_point();
+    if (minus_key_.hit(at.x, at.y)) {
+      value_ = step_number(value_, -1, min_, max_, step_);
+      paint_value();
+      return;
+    }
+    if (plus_key_.hit(at.x, at.y)) {
+      value_ = step_number(value_, 1, min_, max_, step_);
+      paint_value();
+      return;
+    }
+    if (cancel_key_.hit(at.x, at.y)) {
+      done_ = true;
+      tessera::close_popup(plugin_);
+      return;
+    }
+    if (save_key_.hit(at.x, at.y)) {
+      done_ = true;
+      send_number(entity_, rev_, index_, value_);
+      tessera::close_popup(plugin_);
+      return;
+    }
+  }
+
+ private:
+  void paint_value() {
+    if (!value_label_) return;
+    char buf[48];
+    format_number(value_, step_, unit_, buf, sizeof(buf));
+    ui::set_text(value_label_, buf);
+  }
+  HvacDrawerPlugin *plugin_;
+  int index_;
+  uint32_t req_id_ = 0;
+  int width_ = 0, height_ = 0, top_y_ = 0;
+  double min_ = 0.0, max_ = 100.0, step_ = 1.0, value_ = 0.0;
+  char entity_[ENTITY_BYTES] = {};
+  char rev_[9] = {};
+  char name_[NAME_BYTES] = {};
+  char unit_[20] = {};
+  lv_obj_t *parent_ = nullptr, *title_ = nullptr, *status_ = nullptr;
+  lv_obj_t *value_label_ = nullptr, *range_label_ = nullptr;
+  PopupKey minus_key_, plus_key_, cancel_key_, save_key_;
+  bool ready_ = false;
+  bool done_ = false;
+};
+
 bool PictureView::tap(int x, int y) {
   const int index = hit_tap(doc_, map_, x, y, finger());
   if (index >= 0) {
@@ -1152,6 +1324,14 @@ bool PictureView::tap(int x, int y) {
       const std::string entity = entity_, rev = doc_.rev, tname = doc_.taps[index].name;
       tessera::show_popup(plugin_, [plugin, entity, rev, index, tname]() {
         return new SelectPopup(plugin, entity.c_str(), rev.c_str(), index, tname.c_str());
+      }, tessera::PopupWidth::WIDE);
+      return true;
+    }
+    if (doc_.taps[index].is_number) {
+      HvacDrawerPlugin *plugin = plugin_;
+      const std::string entity = entity_, rev = doc_.rev, tname = doc_.taps[index].name;
+      tessera::show_popup(plugin_, [plugin, entity, rev, index, tname]() {
+        return new NumberPopup(plugin, entity.c_str(), rev.c_str(), index, tname.c_str());
       }, tessera::PopupWidth::WIDE);
       return true;
     }

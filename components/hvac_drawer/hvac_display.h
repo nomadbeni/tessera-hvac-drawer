@@ -5,6 +5,7 @@
 // tests/test_display.cpp runs them on a computer. Whatever comes in is checked here: nothing in the attributes can
 // write outside a buffer or put a half character on the glass.
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -98,6 +99,7 @@ struct Tap {
   int16_t x = 0, y = 0, w = 0, h = 0;
   bool confirm = false;
   bool is_select = false;        // d 'T' flag == '2' (select / input_select picker popup)
+  bool is_number = false;        // d 'T' flag == '3' (number / input_number setpoint popup)
   char name[NAME_BYTES] = {};   // optional short name from `tn`
 };
 struct Doc {
@@ -293,9 +295,10 @@ inline Issue parse_description(const char *d, Doc &doc) {
       t.y = number();
       t.w = number();
       t.h = number();
-      const char tc = one("012");
+      const char tc = one("0123");
       t.confirm = tc == '1';
       t.is_select = tc == '2';
+      t.is_number = tc == '3';
       if (!bad) ++doc.tap_count;
     } else {
       if (kind != 'V' && kind != 'M' && kind != 'P' && kind != 'F' && kind != 'A') return Issue::BAD_RECORD;
@@ -803,6 +806,90 @@ inline const Mark *lag_mark(Lag lag) {
 // LVGL keeps 32 changed areas of a screen and draws the whole glass when there are more. Above this many changed
 // elements the layer is redrawn as one area.
 static constexpr int MOST_AREAS = 12;
+
+// ---- Number setpoint stepping and formatting (#57) ----
+
+// UTF-8-safe truncation copy: never splits a multi-byte sequence across buffer end.
+inline void copy_utf8(char *dst, size_t dst_sz, const char *src) {
+  if (!dst || !dst_sz) return;
+  if (!src) {
+    dst[0] = '\0';
+    return;
+  }
+  const size_t max_len = dst_sz - 1;
+  size_t si = 0, di = 0;
+  while (src[si] != '\0') {
+    const uint8_t b = static_cast<uint8_t>(src[si]);
+    size_t seq = 1;
+    if ((b & 0x80) == 0) seq = 1;
+    else if ((b & 0xE0) == 0xC0) seq = 2;
+    else if ((b & 0xF0) == 0xE0) seq = 3;
+    else if ((b & 0xF8) == 0xF0) seq = 4;
+    else {
+      ++si;
+      continue;
+    }
+    if (di + seq > max_len) break;
+    bool ok = true;
+    for (size_t k = 1; k < seq; ++k) {
+      if ((static_cast<uint8_t>(src[si + k]) & 0xC0) != 0x80) {
+        ok = false;
+        break;
+      }
+    }
+    if (!ok) {
+      ++si;
+      continue;
+    }
+    for (size_t k = 0; k < seq; ++k) dst[di++] = src[si + k];
+    si += seq;
+  }
+  dst[di] = '\0';
+}
+
+// Decimal places needed to represent `step` cleanly (0..6).
+inline int number_decimals(double step) {
+  if (!std::isfinite(step) || step <= 0.0) return 0;
+  double s = step;
+  for (int d = 0; d < 6; ++d) {
+    if (std::fabs(s - std::round(s)) < 1e-6) return d;
+    s *= 10.0;
+  }
+  return 6;
+}
+
+// Steps `current` by `dir * step`, clamped to [min_v, max_v] and snapped to step precision.
+inline double step_number(double current, int dir, double min_v, double max_v, double step) {
+  if (!std::isfinite(min_v) || !std::isfinite(max_v) || max_v < min_v) return 0.0;
+  const double st = (std::isfinite(step) && step > 0.0) ? step : 1.0;
+  double v = std::isfinite(current) ? current : min_v;
+  if (dir != 0) {
+    const double idx = std::round((v - min_v) / st) + static_cast<double>(dir);
+    v = min_v + idx * st;
+  }
+  if (v < min_v) v = min_v;
+  if (v > max_v) v = max_v;
+  const int dec = number_decimals(st);
+  double p10 = 1.0;
+  for (int i = 0; i < dec; ++i) p10 *= 10.0;
+  v = std::round(v * p10) / p10;
+  if (v == 0.0) v = 0.0;  // avoid -0.0
+  return v;
+}
+
+inline void format_number(double val, double step, const char *unit, char *out, size_t out_sz) {
+  if (!out || !out_sz) return;
+  if (!std::isfinite(val)) {
+    out[0] = '\0';
+    return;
+  }
+  const int dec = number_decimals(step);
+  if (unit && unit[0]) {
+    std::snprintf(out, out_sz, "%.*f %s", dec, val, unit);
+  } else {
+    std::snprintf(out, out_sz, "%.*f", dec, val);
+  }
+}
 
 // ---- The tile's memory price ----
 

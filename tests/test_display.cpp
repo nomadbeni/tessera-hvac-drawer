@@ -252,7 +252,7 @@ static void test_grammar() {
   CHECK(parse(head + " ") == Issue::BAD_RECORD);
   CHECK(parse(head + "\xC3\xA1") == Issue::BAD_RECORD);
   for (const char *r : {"V", "V0", "V01010", "V010101", "V0101013l", "V0101010x", "V0101010", "M010", "MA101", "M-101", "M01 1", "P0101",
-                        "F0101", "F0101x", "F0101N", "A01", "T01010101", "T010101013", "T0101010"})
+                        "F0101", "F0101x", "F0101N", "A01", "T01010101", "T010101014", "T0101010"})
     CHECK(parse(head + r) == Issue::BAD_FIELD);
   CHECK(parse(head + "M" + nn(1280) + nn(1280)) == Issue::NONE);
   CHECK(parse(head + "M" + nn(1281) + nn(0)) == Issue::BAD_COORD);
@@ -613,9 +613,9 @@ static void test_files() {
     in_both(issue_key(Issue(i)));
     CHECK((std::string(issue_key(Issue(i))) == "pic_bad_data") == (issue_code(Issue(i))[0] != '\0'));
   }
-  // Every key the code names: the quoted words that start with pic_ or tap_.
+  // Every key the code names: the quoted words that start with pic_, tap_, select_, or number_.
   int keys = 0;
-  for (const char *start : {"\"pic_", "\"tap_"})
+  for (const char *start : {"\"pic_", "\"tap_", "\"select_", "\"number_"})
     for (size_t at = code.find(start); at != std::string::npos; at = code.find(start, at + 1), ++keys)
       in_both(code.substr(at + 1, code.find('"', at + 1) - at - 1));
   CHECK(keys > 8);
@@ -626,6 +626,9 @@ static void test_files() {
   CHECK(part.find("domains: [image]") != std::string::npos && part.find("pictures: 1") != std::string::npos);
   CHECK(part.find("attributes: [fmt, rev, p, n, alt, d, v, s, t, tn, an, a]") != std::string::npos);
   CHECK(manifest.find("- hvac_drawer.tap\n") != std::string::npos);
+  CHECK(manifest.find("- hvac_drawer.select\n") != std::string::npos);
+  CHECK(manifest.find("- hvac_drawer.set_number\n") != std::string::npos);
+  CHECK(manifest.find("- hvac_drawer/number\n") != std::string::npos);
   const int memory = std::atoi(part.c_str() + part.find("memory:") + 7);
   std::printf("test_display: estimated tile memory %d B (Doc %d B), manifest %d B\n", estimated_bytes(), int(sizeof(Doc)), memory);
   CHECK(memory >= estimated_bytes() && memory <= 16384);
@@ -653,6 +656,37 @@ int main() {
     const auto d = a.load_doc();
     CHECK(d->issue == Issue::NONE);
     CHECK(std::strcmp(d->pic, d->rev) == 0);
+  }
+  {
+    // #57: d 'T' flag '3' parses as is_number, step_number & format_number behave accurately.
+    Doc doc;
+    CHECK(parse_description("2b48cT0a0a1o1o3", doc) == Issue::NONE);
+    CHECK(doc.tap_count == 1);
+    CHECK(doc.taps[0].is_number && !doc.taps[0].is_select && !doc.taps[0].confirm);
+    CHECK(number_decimals(1.0) == 0);
+    CHECK(number_decimals(0.5) == 1);
+    CHECK(number_decimals(0.25) == 2);
+    CHECK(number_decimals(0.0001) == 4);
+    CHECK(number_decimals(0.0005) == 4);
+    CHECK(step_number(48.0, 1, 30.0, 65.0, 0.5) == 48.5);
+    CHECK(step_number(48.0, -1, 30.0, 65.0, 0.5) == 47.5);
+    CHECK(step_number(65.0, 1, 30.0, 65.0, 0.5) == 65.0);
+    CHECK(step_number(30.0, -1, 30.0, 65.0, 0.5) == 30.0);
+    CHECK(std::fabs(step_number(0.0, 1, 0.0, 1.0, 0.0001) - 0.0001) < 1e-9);
+    CHECK(std::fabs(step_number(0.0, 1, 0.0, 1.0, 0.0005) - 0.0005) < 1e-9);
+    char buf[48];
+    format_number(48.5, 0.5, "\xc2\xb0""C", buf, sizeof(buf));
+    CHECK(std::strcmp(buf, "48.5 \xc2\xb0""C") == 0);
+    format_number(20.0, 1.0, "", buf, sizeof(buf));
+    CHECK(std::strcmp(buf, "20") == 0);
+    format_number(0.0001, 0.0001, "", buf, sizeof(buf));
+    CHECK(std::strcmp(buf, "0.0001") == 0);
+    // K-5: copy_utf8 never splits a multi-byte UTF-8 sequence.
+    char ubuf[4];  // 3 bytes + NUL: "a" (1B) + "°" (2B) fits, "ab" (2B) + "°" (2B) drops "°".
+    copy_utf8(ubuf, sizeof(ubuf), "a\xc2\xb0""C");
+    CHECK(std::strcmp(ubuf, "a\xc2\xb0") == 0);
+    copy_utf8(ubuf, sizeof(ubuf), "ab\xc2\xb0""C");
+    CHECK(std::strcmp(ubuf, "ab") == 0);
   }
   if (g_failures) {
     std::printf("test_display: %d of %d checks FAILED\n", g_failures, g_checks);

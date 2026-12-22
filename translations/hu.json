@@ -39,6 +39,10 @@
     "select_title": "Válassz opciót",
     "select_loading": "Opciók betöltése...",
     "select_no_options": "Nincs elérhető opció.",
+    "number_title": "Érték beállítása",
+    "number_loading": "Érték betöltése...",
+    "number_unavailable": "Az érték nem érhető el.",
+    "number_save": "Beállítás",
     "tap_sent": "Elküldve, várakozás a változásra...",
     "tap_not_sent": "Nem ment el: nincs kapcsolat a Home Assistanttal.",
     "tap_no_answer": "Nem látszik változás. Ha nem kapcsolt: engedélyezd az eszköznek a Home Assistant műveleteket (ESPHome integráció)."

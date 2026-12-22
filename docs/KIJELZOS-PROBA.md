@@ -83,6 +83,14 @@ A Tessera a kapcsolat elvesztéséről nem szól a pluginnak, ezért a plugin ez
 | 7.3 | Engedd meg ismét a képet. | Az új kép megjelenik, a jel és a sor eltűnik. | |
 | 7.4 | Nézd meg a jelet mindkét megjelenésben és a teljes képernyős nézetben is. | Olvasható, kicsi, nem takar el értéket; alakjáról is felismerhető. | |
 
+## 8. Számérték-állítás (`NumberPopup`, #57)
+
+| # | Teendő | Várt eredmény | Eredmény |
+|---|---|---|---|
+| 8.1 | Koppints egy `number` vagy `input_number` alapjelre (alapértelmezett `tap_action`). | Megnyílik a `NumberPopup` az elem nevével, aktuális értékével, mértékegységével, `min .. max` tartománnyal és a `−`, `+`, **Mégse**, **Beállítás** gombokkal. | |
+| 8.2 | Léptess `−` és `+` gombbal a tartomány széléig, majd válts sötét/világos témát nyitott ablakkal. | Az érték `step` lépésközzel változik, nem lépi túl a `min`/`max` határt, a „−” jel és minden gomb olvasható marad témaváltás után is. | |
+| 8.3 | Koppints a **Beállítás** gombra (majd egy másik próbán a **Mégse** gombra). | **Beállítás:** elindul a `hvac_drawer.set_number` művelet, az entitás értéke frissül a HA-ban, az ablak bezárul. **Mégse:** nem történik szolgáltatáshívás. | |
+
 ## Összegzés
 
 | | |
