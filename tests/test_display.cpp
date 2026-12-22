@@ -775,6 +775,54 @@ int main() {
     CHECK(step_number(10.0, -1, 0.0, 10.0, 3.0) == 9.0);
     CHECK(std::fabs(step_number(1e9, 1, 0.0, 2e9, 1e-6) - (1e9 + 1e-6)) < 1e-9);
     CHECK(std::isfinite(step_number(1e300, 1, 0.0, 2e300, 1e-6)));
+    // R-4: large quotient stepping never stalls (e.g. step = 0.001 in [1e10, 1e11], 0.01 around 1e11, 1e-6 around 1e9).
+    {
+      std::mt19937_64 rng(20261222ULL);
+      std::uniform_int_distribution<int64_t> pick_k(10000000000000LL, 100000000000000LL);
+      for (int i = 0; i < 360; ++i) {
+        const double v = static_cast<double>(pick_k(rng)) * 0.001;
+        const double up = step_number(v, 1, 0.0, 2e11, 0.001);
+        const double dn = step_number(v, -1, 0.0, 2e11, 0.001);
+        CHECK(up > v && up <= 2e11);
+        CHECK(dn < v && dn >= 0.0);
+      }
+      std::uniform_int_distribution<int64_t> pick_k11(10000000000000LL, 20000000000000LL);
+      for (int i = 0; i < 60; ++i) {
+        const double v = static_cast<double>(pick_k11(rng)) * 0.01;
+        const double up = step_number(v, 1, 0.0, 3e11, 0.01);
+        const double dn = step_number(v, -1, 0.0, 3e11, 0.01);
+        CHECK(up > v && up <= 3e11);
+        CHECK(dn < v && dn >= 0.0);
+      }
+      std::uniform_int_distribution<int64_t> pick_k9(1000000000000000LL, 2000000000000000LL);
+      for (int i = 0; i < 60; ++i) {
+        const double v = static_cast<double>(pick_k9(rng)) * 1e-6;
+        const double up = step_number(v, 1, 0.0, 3e9, 1e-6);
+        const double dn = step_number(v, -1, 0.0, 3e9, 1e-6);
+        CHECK(up > v && up <= 3e9);
+        CHECK(dn < v && dn >= 0.0);
+      }
+      // Progress safeguard when step is below half a ULP of current, while still clamping at bounds.
+      CHECK(step_number(1e16, 1, 0.0, 2e16, 1.0) > 1e16 && step_number(1e16, 1, 0.0, 2e16, 1.0) <= 2e16);
+      CHECK(step_number(1e16, -1, 0.0, 2e16, 1.0) < 1e16 && step_number(1e16, -1, 0.0, 2e16, 1.0) >= 0.0);
+      CHECK(step_number(2e16, 1, 0.0, 2e16, 1.0) == 2e16);
+      CHECK(step_number(0.0, -1, 0.0, 2e16, 1.0) == 0.0);
+    }
+    // R-4: format_decimals avoids spurious noisy decimals at >= 1e14 while preserving genuine off-grid precision.
+    CHECK(format_decimals(1e14, 1.0) == 0);
+    CHECK(format_decimals(1e14, 0.001) == 3);
+    CHECK(format_decimals(std::nextafter(1e14, 2e14), 1.0) == 0);
+    CHECK(format_decimals(std::nextafter(1e14, 0.0), 1.0) == 0);
+    CHECK(format_decimals(std::nextafter(1e14, 2e14), 0.1) == 1);
+    CHECK(format_decimals(1e14 + 0.5, 1.0) == 1);
+    CHECK(format_decimals(1e15, 1.0) == 0);
+    CHECK(format_decimals(std::nextafter(1e15, 2e15), 1.0) == 0);
+    CHECK(format_decimals(21.3, 0.5) == 1 && format_decimals(21.25, 0.5) == 2);
+    CHECK(format_decimals(1.23456789, 1e-8) == 8 && format_decimals(1.23456789, 1.0) == 8);
+    format_number(1e14, 0.001, "", buf, sizeof(buf));
+    CHECK(std::strcmp(buf, "100000000000000.000") == 0);
+    format_number(std::nextafter(1e14, 2e14), 1.0, "", buf, sizeof(buf));
+    CHECK(std::strcmp(buf, "100000000000000") == 0);
     format_number(21.3, 1.0, "\xC2\xB0" "C", buf, sizeof(buf));
     CHECK(std::strcmp(buf, "21.3 \xC2\xB0" "C") == 0);
     format_number(21.25, 0.5, "\xC2\xB0" "C", buf, sizeof(buf));

@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 
 namespace hvac_drawer {
 namespace display {
@@ -832,7 +833,7 @@ inline int number_decimals(double step) {
   for (int d = 0; d < MAX_NUMBER_DECIMALS; ++d) {
     const double s = step * p10;
     const double r = std::round(s);
-    const double tol = std::fmin(1e-3, std::fmax(1e-10, 1e-12 * r));
+    const double tol = std::fmax(1e-10, 4.0 * std::numeric_limits<double>::epsilon() * r);
     if (r >= 1.0 && std::fabs(s - r) <= tol) return d;
     p10 *= 10.0;
   }
@@ -851,7 +852,7 @@ inline int format_decimals(double val, double step) {
     const double s = av * p10;
     if (!std::isfinite(s)) return d;
     const double r = std::round(s);
-    const double tol = std::fmin(1e-3, std::fmax(1e-10, 1e-12 * std::fmax(1.0, r)));
+    const double tol = std::fmax(1e-10, 4.0 * std::numeric_limits<double>::epsilon() * std::fmax(1.0, r));
     if (std::fabs(s - r) <= tol) return d;
     p10 *= 10.0;
   }
@@ -863,18 +864,19 @@ inline int format_decimals(double val, double step) {
 inline double step_number(double current, int dir, double min_v, double max_v, double step) {
   if (!std::isfinite(min_v) || !std::isfinite(max_v) || max_v < min_v) return 0.0;
   const double st = (std::isfinite(step) && step > 0.0) ? step : 1.0;
-  double v = std::isfinite(current) ? current : min_v;
-  if (v < min_v) v = min_v;
-  if (v > max_v) v = max_v;
+  double cur = std::isfinite(current) ? current : min_v;
+  if (cur < min_v) cur = min_v;
+  if (cur > max_v) cur = max_v;
   if (dir == 0) {
-    if (v == 0.0) v = 0.0;  // avoid -0.0
-    return v;
+    if (cur == 0.0) cur = 0.0;  // avoid -0.0
+    return cur;
   }
-  const double q = (v - min_v) / st;
+  double v = cur;
+  const double q = (cur - min_v) / st;
   if (!std::isfinite(q)) {
     v = dir > 0 ? max_v : min_v;
   } else {
-    const double eps = std::fmin(1e-3, std::fmax(1e-9, 1e-12 * std::fabs(q)));
+    const double eps = std::fmin(0.25, std::fmax(1e-9, 8.0 * std::numeric_limits<double>::epsilon() * std::fabs(q)));
     const double idx = (dir > 0 ? std::floor(q + eps) : std::ceil(q - eps)) + static_cast<double>(dir);
     v = min_v + idx * st;
   }
@@ -887,6 +889,15 @@ inline double step_number(double current, int dir, double min_v, double max_v, d
     v = std::round(v * p10) / p10;
     if (v < min_v) v = min_v;
     if (v > max_v) v = max_v;
+  }
+  if (dir > 0 && cur < max_v && v <= cur) {
+    v = cur + static_cast<double>(dir) * st;
+    if (v <= cur) v = std::nextafter(cur, max_v);
+    if (v > max_v) v = max_v;
+  } else if (dir < 0 && cur > min_v && v >= cur) {
+    v = cur + static_cast<double>(dir) * st;
+    if (v >= cur) v = std::nextafter(cur, min_v);
+    if (v < min_v) v = min_v;
   }
   if (v == 0.0) v = 0.0;  // avoid -0.0
   return v;
