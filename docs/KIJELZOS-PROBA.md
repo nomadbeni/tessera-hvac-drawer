@@ -33,14 +33,6 @@ A Tessera a 400 ms-nál hosszabb érintést tartásnak veszi. Ha egy újrarajzol
 |---|---|---|---|
 | 2.1 | A képes csempén koppints egy megerősítést kérő elemre. Nyitott kérdés mellett válts sötétről világosra (és vissza). | A kérdés, a **Mégse** és a **Kapcsolás** gomb mindkét megjelenésben olvasható. A kérdéses elem keretben marad. | |
 | 2.2 | A régi sémacsempén (`confirm` be) nyisd meg a „Kapcsolod: …?” ablakot (`ConfirmPopup`), és válts megjelenést. | Írd fel, olvasható-e a kérdés. A korábbi átnézés szerint ennek az ablaknak nincs `on_theme()`-je, így olvashatatlanná válhat (ismert, régi hiba). | |
-| 3.1 | `fmt` 3: koppints egy megerősítést kérő `T` elemre, amelynek van neve. | A kérdésben megjelenik az elem neve („`<név>`: kapcsolod?”). | |
-| 3.2 | `fmt` 3: figyeld a trendjeles `V` értéket 10 perc változás után, majd koppints rá. | Megjelenik a `↑`/`↓` (vagy `^`/`v`) jel; koppintásra megnyílik a trend-ablak (`1ó` / `24ó` / `7n`) a grafikonnal. | |
-| 3.3 | `fmt` 3: aktív riasztásnál koppints az `A` harangra. | A felugró ablakban megjelennek az aktív riasztások nevei. | |
-| 3.4 | `fmt` 3: riasztás nélkül megnyitott csempén kelts egy riasztást, koppints a harangra, zárd be az ablakot, majd kelts egy másikat is, és koppints újra. A rajzot közben ne küldd újra. | Az ablak mindkétszer az éppen aktív riasztások nevét mutatja, a darabszám egyezik a harangéval. | |
-| 3.5 | `fmt` 3: várd meg, hogy egy emelkedő érték trendje kiegyenlítődjön úgy, hogy a kiírt szám nem változik. Nézd meg a csempe jobb széléhez közeli értéken is. | A `↑` jel eltűnik, nyoma nem marad; a nyíl a csempe szélén is teljes egészében látszik. | |
-| 3.6 | Nyisd meg az opcióválasztót (2 és 12 opcióval is) és a trend-ablakot, majd koppints a jobb felső bezáró gombra. | A bezáró gomb teljes egészében látszik, és bezárja az ablakot; opció nem megy ki, időtáv nem vált. 12 opciónál a gombok felirata kis kijelzőn is olvasható. | |
-| 3.7 | Kelts 12 egyidejű riasztást egy harangon, és koppints rá. 3,5″-os, 480×320-as kijelzőn fekvő helyzetben is. | Mind a 12 név teljes sorral látszik; a szöveg nem ér a bezáró gomb alá. A 480×320-as, 165 dpi-s kijelzőn a nevek két hasábban állnak. Csupa nagybetűs, 24 bájtos nevekből ott csak 10 fér ki, ezt „…” jelzi. | |
-| 3.8 | Nyisd meg az opcióválasztót és az értékállítót, közben figyeld a naplót, majd nyomj le és tarts nyomva egy gombot. | Nincs `ui::takes_taps outside a call…` sor. A lenyomott gomb kiemelődik, koppintásra egyszer küld. | |
 | 2.3 | Témaváltás nyitott ablak nélkül, a képes csempén. | A kép a másik megjelenés képére vált; rövid ideig „Kép betöltése…” lehet, hibaüzenet nem villan fel. Az állapotjelek színe a témát követi. | |
 
 ## 3. Kép nélküli mód
@@ -101,6 +93,19 @@ A Tessera a kapcsolat elvesztéséről nem szól a pluginnak, ezért a plugin ez
 | 8.7 | Hosszú név, nagy tartomány és ékezetes UTF-8 mértékegység: próbálj ki hosszú, ékezetes nevű, több-bájtos UTF-8 mértékegységű (pl. `°C`, `m³/h`, `kWh/m²`, hosszú egyedi egység) és/vagy nagy tartományú (`max >= 1e11`) entitást. | A név, az érték és a `min .. max` tartomány olvasható, túllógásnál „…” zárja, nem jelenik meg félbevágott vagy törött UTF-8 karakter. | |
 | 8.8 | Rácson kívüli kezdőérték: állíts be HA-ban `step` rácsán kívüli értéket (pl. `min = 15`, `step = 0.5`, érték `21.3`), nyisd meg az ablakot, léptetés nélkül koppints a **Beállítás** gombra; majd nyisd meg újra és léptess `+` / `−` gombbal. | Megnyitáskor `21.3` látszik (nem ugrik `21.5`-re), a léptetés nélküli **Beállítás** nem küld `hvac_drawer.set_number` hívást és nem változtatja meg az értéket; `+` gombbal `21.5`-re, `−` gombbal `21.0`-ra lép. | |
 | 8.9 | Tartományon kívüli élő érték: ha a HA-beli élő érték a `min .. max` tartományon kívül esik (pl. `< min` vagy `> max`), nyisd meg az ablakot, és léptetés nélkül koppints a **Beállítás** gombra. | Megnyitáskor szándékosan a tartomány határára vágott (`min` vagy `max`) érték látszik, a léptetés nélküli **Beállítás** pedig nem küld `hvac_drawer.set_number` hívást (nincs nem kért írás). | |
+
+## 9. Az `fmt` 3 funkciói és ablakai
+
+| # | Teendő | Várt eredmény | Eredmény |
+|---|---|---|---|
+| 9.1 | `fmt` 3: koppints egy megerősítést kérő `T` elemre, amelynek van neve. | A kérdésben megjelenik az elem neve („`<név>`: kapcsolod?”). | |
+| 9.2 | `fmt` 3: figyeld a trendjeles `V` értéket 10 perc változás után, majd koppints rá. | Megjelenik a `↑`/`↓` (vagy `^`/`v`) jel; koppintásra megnyílik a trend-ablak (`1ó` / `24ó` / `7n`) a grafikonnal. | |
+| 9.3 | `fmt` 3: aktív riasztásnál koppints az `A` harangra. | A felugró ablakban megjelennek az aktív riasztások nevei. | |
+| 9.4 | `fmt` 3: riasztás nélkül megnyitott csempén kelts egy riasztást, koppints a harangra, zárd be az ablakot, majd kelts egy másikat is, és koppints újra. A rajzot közben ne küldd újra. | Az ablak mindkétszer az éppen aktív riasztások nevét mutatja, a darabszám egyezik a harangéval. | |
+| 9.5 | `fmt` 3: várd meg, hogy egy emelkedő érték trendje kiegyenlítődjön úgy, hogy a kiírt szám nem változik. Nézd meg a csempe jobb széléhez közeli értéken is. | A `↑` jel eltűnik, nyoma nem marad; a nyíl a csempe szélén is teljes egészében látszik. | |
+| 9.6 | Nyisd meg az opcióválasztót (2 és 12 opcióval is) és a trend-ablakot, majd koppints a jobb felső bezáró gombra. | A bezáró gomb teljes egészében látszik, és bezárja az ablakot; opció nem megy ki, időtáv nem vált. 12 opciónál a gombok felirata kis kijelzőn is olvasható. | |
+| 9.7 | Kelts 12 egyidejű riasztást egy harangon, és koppints rá. 3,5″-os, 480×320-as kijelzőn fekvő helyzetben is. | Mind a 12 név teljes sorral látszik; a szöveg nem ér a bezáró gomb alá. A 480×320-as, 165 dpi-s kijelzőn a nevek két hasábban állnak. Csupa nagybetűs, 24 bájtos nevekből ott csak 10 fér ki, ezt „…” jelzi. | |
+| 9.8 | Nyisd meg az opcióválasztót és az értékállítót, közben figyeld a naplót, majd nyomj le és tarts nyomva egy gombot. | Nincs `ui::takes_taps outside a call…` sor. A lenyomott gomb kiemelődik, koppintásra egyszer küld. | |
 
 ## Összegzés
 
