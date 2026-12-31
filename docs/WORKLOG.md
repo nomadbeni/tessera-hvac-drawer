@@ -31,3 +31,9 @@ A legújabb bejegyzés alul. Röviden: mi készült el, mi maradt nyitva, mit ke
 - Az ArduinoJson a legfeljebb 7 jegyű törtet `float`-ként tárolja, ezért a válaszok számait `clean_number` állítja vissza. Új számmezőt is ezen át kell olvasni. 7 értékes jegynél az utolsó jegy eltérhet.
 - Az integráció oldala külön PR: a `decimal` küldése, a kis értékek kerekítése (`0,042`) és a 48 bájtnál hosszabb opciók kihagyása (#34). Addig a kis értékek innen egy tizedesre kerekítve érkeznek.
 - Valódi kijelzőn nincs kipróbálva (`docs/KIJELZOS-PROBA.md` 5.3, 8.13, 9.10, 9.11).
+
+## 2026-12-31 – Claude (Anthropic) – 0.9.0 próbakiadás előkészítése
+
+- A manifest verziója 0.9.0. A „-beta.1” csak a kiadás címkéjében szerepel (`v0.9.0-beta.1`), mert a hivatalos ellenőrzés a CHANGELOG első fejlécét a manifest verziójával veti össze.
+- A „Kiadatlan, a 0.8.0 után” tételek a CHANGELOG új 0.9.0 részébe kerültek, a 0.8.0 része újra a kiadott szöveg. Működő kód nem változott; új teszt védi a harangok neveinek szétválogatását vegyes rajzon.
+- Következik: próba valódi kijelzőn a `docs/KIJELZOS-PROBA.md` szerint (az új pontok: 5.3, 8.5, 8.10–8.13, 9.4–9.11), utána a végleges kiadás. A próbához az integráció friss bétája is kell (`decimal`, 48 bájtos opciókorlát).
