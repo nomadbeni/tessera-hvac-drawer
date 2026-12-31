@@ -38,6 +38,9 @@ A Tessera a 400 ms-nál hosszabb érintést tartásnak veszi. Ha egy újrarajzol
 | 3.3 | `fmt` 3: aktív riasztásnál koppints az `A` harangra. | A felugró ablakban megjelennek az aktív riasztások nevei. | |
 | 3.4 | `fmt` 3: riasztás nélkül megnyitott csempén kelts egy riasztást, koppints a harangra, zárd be az ablakot, majd kelts egy másikat is, és koppints újra. A rajzot közben ne küldd újra. | Az ablak mindkétszer az éppen aktív riasztások nevét mutatja, a darabszám egyezik a harangéval. | |
 | 3.5 | `fmt` 3: várd meg, hogy egy emelkedő érték trendje kiegyenlítődjön úgy, hogy a kiírt szám nem változik. Nézd meg a csempe jobb széléhez közeli értéken is. | A `↑` jel eltűnik, nyoma nem marad; a nyíl a csempe szélén is teljes egészében látszik. | |
+| 3.6 | Nyisd meg az opcióválasztót (2 és 12 opcióval is) és a trend-ablakot, majd koppints a jobb felső bezáró gombra. | A bezáró gomb teljes egészében látszik, és bezárja az ablakot; opció nem megy ki, időtáv nem vált. 12 opciónál a gombok felirata kis kijelzőn is olvasható. | |
+| 3.7 | Kelts 12 egyidejű riasztást egy harangon, és koppints rá. | Mind a 12 név teljes sorral látszik; a szöveg nem ér a bezáró gomb alá. | |
+| 3.8 | Nyisd meg az opcióválasztót és az értékállítót, közben figyeld a naplót, majd nyomj le és tarts nyomva egy gombot. | Nincs `ui::takes_taps outside a call…` sor. A lenyomott gomb kiemelődik, koppintásra egyszer küld. | |
 | 2.3 | Témaváltás nyitott ablak nélkül, a képes csempén. | A kép a másik megjelenés képére vált; rövid ideig „Kép betöltése…” lehet, hibaüzenet nem villan fel. Az állapotjelek színe a témát követi. | |
 
 ## 3. Kép nélküli mód

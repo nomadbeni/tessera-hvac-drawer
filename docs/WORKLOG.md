@@ -8,3 +8,9 @@ A legújabb bejegyzés alul. Röviden: mi készült el, mi maradt nyitva, mit ke
 - A függvény az `an`/`a` listát mindig átveszi, a trendjel változása pedig újrarajzolást kér. A nyíl szélessége a `TextFit::arrow` mezőben van.
 - Nyitva: a már nyitott riasztásablak nem frissül élőben, csak a következő koppintás mutatja az új listát. Valódi kijelzőn nincs kipróbálva (`docs/KIJELZOS-PROBA.md` 3.4 és 3.5).
 - A `CHANGELOG.md`-ben nem lehet „Kiadatlan” fejléc: a hivatalos Tessera-ellenőrzés szerint az első fejléc a manifest verziója. A kiadatlan tételek ezért a legutóbbi verzió alatt, megjelölve állnak; a következő kiadáskor az új verzió alá kell tenni őket.
+
+## 2026-12-31 – Claude (Anthropic) – ablakok elrendezése és gombjai (#33, #41, #42)
+
+- A felugró ablakok méretei a `hvac_display.h` „Popups” részében számolódnak (`head_height`, `option_grid`, `list_lines`, `list_height`), LVGL nélkül tesztelve öt kijelző méretével.
+- Később megjelenő gombot is az `open()` alatt kell létrehozni (`PopupKey::make`, `hide`), a válasz csak feliratot és helyet ad neki (`show_as`). Ezt a `test_popup_code` a forrásból ellenőrzi.
+- Nyitva: 320×240-en 11–12 opciónál a gombok csak kb. 18 képpont magasak (eddig 22), mert a bezáró gomb alatt kevesebb a hely. Valódi kijelzőn nincs kipróbálva (`docs/KIJELZOS-PROBA.md` 3.6–3.8).
