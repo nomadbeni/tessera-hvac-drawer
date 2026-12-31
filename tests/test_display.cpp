@@ -12,6 +12,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "../components/hvac_drawer/hvac_display.h"
@@ -713,6 +714,85 @@ static void test_lag() {
   }
 }
 
+// The room of a popup on some screens of Tessera, in pixels: its width (WIDE and ALERT) and most height, the close key in
+// its top right corner with its gap, the line heights of the title and the body, and 7 mm of glass.
+struct PopupRoom {
+  int wide, alert, height, key, corner, title, body, mm7;
+};
+static const PopupRoom ROOMS[] = {
+    {258, 258, 178, 40, 46, 13, 13, 40},    // 320x240
+    {410, 298, 250, 46, 53, 15, 15, 46},    // 480x320
+    {390, 374, 390, 60, 70, 21, 19, 48},    // 480x480
+    {686, 480, 366, 77, 90, 27, 23, 61},    // 800x480
+    {1202, 472, 440, 66, 75, 19, 16, 42},   // 1280x800
+};
+
+static void test_popups() {
+  auto meet = [](const Rect &a, const Rect &b) {
+    return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  };
+  for (const PopupRoom &m : ROOMS) {
+    const Rect close{m.wide - m.key, 0, m.key, m.key};
+    const int head = head_height(m.title, m.key);
+    // Issue #33: no key of an option picker or of the trend's three lies under the close key, and all are in the room.
+    for (int count = 1; count <= 12; ++count) {
+      const OptionGrid g = option_grid(count, m.wide, m.height, head + 10, 8, 4, m.mm7 * 9 / 7, m.mm7 * 4 / 7);
+      for (int i = 0; i < count; ++i) {
+        const Rect a = g.key(i);
+        CHECK(!meet(a, close) && a.x >= 0 && a.x + a.w <= m.wide && a.y + a.h <= m.height && a.h >= m.body);
+        for (int j = 0; j < i; ++j) CHECK(!meet(a, g.key(j)));
+      }
+    }
+    CHECK(!meet({0, head + 8, m.wide, m.mm7 * 8 / 7}, close) && head >= m.title);
+
+    // Issue #41: twelve names of one line each all show, whole.
+    std::string names;
+    for (int i = 0; i < 12; ++i) names += (i ? "\n" : "") + std::string("Szivattyú 1");
+    const int glyph = m.body / 2;
+    auto measure = [glyph](const char *s) { return static_cast<int>(std::strlen(s)) * glyph; };
+    const int lines = list_lines(names.c_str(), m.alert - m.corner, measure);
+    CHECK(lines == 12 && list_height(lines, m.body, m.height - m.title - 8) == 12 * m.body);
+  }
+  // A title higher than the close key keeps its height.
+  CHECK(head_height(50, 40) == 50);
+  // A list is as high as its lines, and in a low room it ends with a whole line.
+  CHECK(list_height(3, 13, 157) == 39 && list_height(12, 13, 157) == 156 && list_height(12, 13, 155) == 143);
+  CHECK(list_height(0, 13, 157) == 13 && list_height(5, 13, 3) == 13 && list_height(5, 0, 100) == 0);
+  // A long name wraps and takes more lines; an empty list has none.
+  auto measure = [](const char *s) { return static_cast<int>(std::strlen(s)) * 10; };
+  CHECK(list_lines("", 100, measure) == 0 && list_lines("Fagy", 100, measure) == 1);
+  CHECK(list_lines("Fagy\nPuffer 1", 100, measure) == 2 && list_lines("Fagy\nPuffer felso homerseklet", 150, measure) == 3);
+}
+
+// Issues #33, #41 and #42 in the code of the popups, which needs LVGL and so is only read here.
+static void test_popup_code() {
+  auto body_of = [](const std::string &code, const std::string &name) {
+    const size_t from = code.find("class " + name + " :"), to = code.find("\n};", from);
+    CHECK(from != std::string::npos && to != std::string::npos);
+    return from == std::string::npos ? std::string() : code.substr(from, to - from);
+  };
+  const std::string display = read_file("components/hvac_drawer/hvac_display.cpp");
+  const std::string schema = read_file("components/hvac_drawer/hvac_drawer.cpp");
+  for (const char *name : {"TrendPopup", "SelectPopup"})
+    CHECK(body_of(display, name).find("head_height(title_h, c.key)") != std::string::npos);
+  const std::string list = body_of(display, "AlarmListPopup");
+  CHECK(list.find("list_height(") != std::string::npos && list.find("ui::mm(") == std::string::npos);
+  // Tessera takes ui::takes_taps, which PopupKey::make calls, in a popup's open() only.
+  int made = 0;
+  for (const auto &[code, name] : {std::pair<const std::string &, const char *>(display, "TapPopup"), {display, "TrendPopup"},
+                                   {display, "SelectPopup"}, {display, "NumberPopup"}, {schema, "ConfirmPopup"}}) {
+    const std::string body = body_of(code, name);
+    const size_t open = body.find("  void open("), end = body.find("\n  }\n", open);
+    CHECK(open != std::string::npos && end != std::string::npos);
+    CHECK(body.find("make(") != std::string::npos);
+    for (size_t at = body.find("make("); at != std::string::npos; at = body.find("make(", at + 1), ++made) {
+      if (at < open || at > end) std::printf("a key is made outside open(): %s\n", name);
+      CHECK(at > open && at < end);
+    }
+  }
+  CHECK(made >= 9);
+}
+
 static void test_files() {
   const std::string en = read_file("translations/en.json"), hu = read_file("translations/hu.json");
   const std::string manifest = read_file("tessera-plugin.yaml"), code = read_file("components/hvac_drawer/hvac_display.cpp");
@@ -762,6 +842,8 @@ int main() {
   test_taps();
   test_marks();
   test_lag();
+  test_popups();
+  test_popup_code();
   test_files();
   {
     // fmt 3 without `p` (untinted picture) must be accepted and fall back to rev.

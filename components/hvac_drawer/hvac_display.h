@@ -860,11 +860,9 @@ static constexpr int MOST_AREAS = 12;
 
 // ---- Popups ----
 
-// How high a popup's first row is: its title. What takes the popup's whole width starts below it.
-constexpr int head_height(int title_line, int close_key) {
-  (void) close_key;
-  return title_line;
-}
+// How high a popup's first row is: its title, and the round close key beside it. What takes the popup's whole width
+// starts below it, so no key lies over the close key.
+constexpr int head_height(int title_line, int close_key) { return title_line > close_key ? title_line : close_key; }
 
 // The keys of an option picker: two columns, as high as `want_h` or as the room allows.
 struct OptionGrid {
@@ -898,7 +896,7 @@ template <typename Measure> int list_lines(const char *text, int width, Measure 
     char name[NAME_BYTES];
     copy_text(name, sizeof(name), from, to);
     const int w = measure(name);
-    lines += w <= width || width < 1 ? 1 : w * 5 / 4 / width + 1;
+    lines += w <= width || width < 1 ? 1 : (w * 5 / 4 + width - 1) / width;
     from = *to ? to + 1 : to;
   }
   return lines;

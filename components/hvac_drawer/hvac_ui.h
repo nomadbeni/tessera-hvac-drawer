@@ -48,6 +48,14 @@ struct PopupKey {
     lv_obj_set_size(block, w, h);
     lv_obj_center(label);
   }
+  // A key whose word and place come later is made in open() all the same (Tessera takes takes_taps() only there), hidden.
+  void hide() { show(block, false); }
+  void show_as(const std::string &text, theme::Role fill, theme::Role ink) {
+    tessera::ui::set_text(label, text);
+    lv_obj_center(label);
+    paint(fill, ink);
+    show(block, true);
+  }
   // Its colours again, after a change of look.
   void paint(theme::Role fill, theme::Role ink) {
     tessera::ui::set_fill(block, tessera::Tone::NORMAL, fill);

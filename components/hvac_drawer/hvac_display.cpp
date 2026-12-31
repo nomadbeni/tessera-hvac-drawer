@@ -855,9 +855,11 @@ class AlarmListPopup : public tessera::Popup {
     lv_obj_set_pos(title_, 0, 0);
     ui::set_text(title_, plugin_->text("alarm_list_title"));
     body_ = ui::text(c.parent, Font::BODY, theme::INK);
-    lv_label_set_long_mode(body_, LV_LABEL_LONG_WRAP);
-    lv_obj_set_size(body_, c.width, ui::mm(30));
-    lv_obj_set_pos(body_, 0, title_h + gap);
+    // Beside the close key, not below it: on a low screen twelve names need the room.
+    const int width = c.width - c.corner, top = title_h + gap;
+    const int lines = list_lines(lines_, width, [](const char *name) { return ui::text_width(name, Font::BODY); });
+    lv_obj_set_size(body_, width, list_height(lines, ui::line_height(Font::BODY), c.height - top));
+    lv_obj_set_pos(body_, 0, top);
     ui::set_text(body_, lines_);
   }
   void on_theme() override {
@@ -888,7 +890,7 @@ class TrendPopup : public tessera::Popup, public HvacDrawerPlugin::TrendListener
     const int info_h = ui::line_height(Font::BODY);
     title_ = ui::text(c.parent, Font::TITLE, theme::INK);
     lv_obj_set_size(title_, c.width - c.corner, title_h);
-    lv_obj_set_pos(title_, 0, 0);
+    lv_obj_set_pos(title_, 0, (head_height(title_h, c.key) - title_h) / 2);
     ui::set_text(title_, plugin_->text("trend_loading"));
     const int bw = (c.width - 2 * gap) / 3;
     b1h_.make(c.parent, theme::ACCENT, theme::ON_ACCENT, plugin_->text("trend_1h"));
@@ -1033,19 +1035,22 @@ class SelectPopup : public tessera::Popup, public HvacDrawerPlugin::SelectListen
   }
   ~SelectPopup() override { plugin_->clear_select_listener(this); }
   void open(const tessera::PopupContext &c) override {
-    parent_ = c.parent;
     width_ = c.width;
     height_ = c.height;
     const int title_h = ui::line_height(Font::TITLE);
     title_ = ui::text(c.parent, Font::TITLE, theme::INK);
     lv_obj_set_size(title_, c.width - c.corner, title_h);
-    lv_obj_set_pos(title_, 0, 0);
+    lv_obj_set_pos(title_, 0, (head_height(title_h, c.key) - title_h) / 2);
     ui::set_text(title_, name_[0] ? name_ : plugin_->text("select_title"));
     top_y_ = head_height(title_h, c.key) + ui::px(10);
     status_ = ui::text(c.parent, Font::BODY, theme::MUTED);
     lv_obj_set_size(status_, c.width, ui::line_height(Font::BODY));
     lv_obj_set_pos(status_, 0, top_y_);
     ui::set_text(status_, plugin_->text("select_loading"));
+    for (PopupKey &key : keys_) {
+      key.make(c.parent, theme::BUTTON, theme::INK, "");
+      key.hide();
+    }
     plugin_->set_select_listener(this);
     JsonDocument req;
     req["ask"] = "hvac_drawer/options";
@@ -1075,7 +1080,7 @@ class SelectPopup : public tessera::Popup, public HvacDrawerPlugin::SelectListen
     if (name[0]) ui::set_text(title_, name);
     copy_str(current_, sizeof(current_), cur);
     JsonArrayConst arr = res["options"];
-    if (arr.isNull() || arr.size() == 0 || !parent_) {
+    if (arr.isNull() || arr.size() == 0) {
       ui::set_text(status_, plugin_->text("select_no_options"));
       return;
     }
@@ -1096,10 +1101,9 @@ class SelectPopup : public tessera::Popup, public HvacDrawerPlugin::SelectListen
     const OptionGrid grid = option_grid(count_, width_, height_, top_y_, ui::px(8), ui::px(4), ui::mm(9), ui::mm(4));
     for (int i = 0; i < count_; ++i) {
       const bool active = std::strcmp(opts_[i], current_) == 0;
-      keys_[i].make(parent_, active ? theme::ACCENT : theme::BUTTON,
-                    active ? theme::ON_ACCENT : theme::INK, opts_[i]);
       const Rect at = grid.key(i);
       keys_[i].place(at.x, at.y, at.w, at.h);
+      keys_[i].show_as(opts_[i], active ? theme::ACCENT : theme::BUTTON, active ? theme::ON_ACCENT : theme::INK);
     }
   }
   void on_tap() override {
@@ -1127,7 +1131,7 @@ class SelectPopup : public tessera::Popup, public HvacDrawerPlugin::SelectListen
   char name_[NAME_BYTES] = {};
   char current_[OPT_BYTES] = {};
   char opts_[MAX_OPTS][OPT_BYTES] = {};
-  lv_obj_t *parent_ = nullptr, *title_ = nullptr, *status_ = nullptr;
+  lv_obj_t *title_ = nullptr, *status_ = nullptr;
   PopupKey keys_[MAX_OPTS];
   bool done_ = false;
 };
@@ -1156,6 +1160,10 @@ class NumberPopup : public tessera::Popup, public HvacDrawerPlugin::NumberListen
     lv_obj_set_size(status_, c.width, ui::line_height(Font::BODY));
     lv_obj_set_pos(status_, 0, top_y_);
     ui::set_text(status_, plugin_->text("number_loading"));
+    for (PopupKey *key : {&minus_key_, &plus_key_, &cancel_key_, &save_key_}) {
+      key->make(c.parent, theme::BUTTON, theme::INK, "");
+      key->hide();
+    }
     plugin_->set_number_listener(this);
     JsonDocument req;
     req["ask"] = "hvac_drawer/number";
@@ -1233,16 +1241,16 @@ class NumberPopup : public tessera::Popup, public HvacDrawerPlugin::NumberListen
     }
     const int key_w = (width_ - gap) / 2;
     const char *minus_txt = ui::covers("\xe2\x88\x92", Font::BODY_LARGE) ? "\xe2\x88\x92" : "-";
-    minus_key_.make(parent_, theme::BUTTON, theme::INK, minus_txt);
     minus_key_.place(0, keys_top, key_w, key_h);
-    plus_key_.make(parent_, theme::BUTTON, theme::INK, "+");
+    minus_key_.show_as(minus_txt, theme::BUTTON, theme::INK);
     plus_key_.place(key_w + gap, keys_top, key_w, key_h);
+    plus_key_.show_as("+", theme::BUTTON, theme::INK);
 
     const int row2_y = keys_top + key_h + gap;
-    cancel_key_.make(parent_, theme::BUTTON, theme::INK, plugin_->text("cancel"));
     cancel_key_.place(0, row2_y, key_w, key_h);
-    save_key_.make(parent_, theme::ACCENT, theme::ON_ACCENT, plugin_->text("number_save"));
+    cancel_key_.show_as(plugin_->text("cancel"), theme::BUTTON, theme::INK);
     save_key_.place(key_w + gap, row2_y, key_w, key_h);
+    save_key_.show_as(plugin_->text("number_save"), theme::ACCENT, theme::ON_ACCENT);
 
     ready_ = true;
     paint_value();
