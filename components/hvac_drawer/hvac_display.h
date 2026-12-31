@@ -858,6 +858,123 @@ inline const Mark *lag_mark(Lag lag) {
 // elements the layer is redrawn as one area.
 static constexpr int MOST_AREAS = 12;
 
+// ---- Popups ----
+
+// How high a popup's first row is: its title, and the round close key beside it. What takes the popup's whole width
+// starts below it, so no key lies over the close key.
+constexpr int head_height(int title_line, int close_key) { return title_line > close_key ? title_line : close_key; }
+
+// The keys of an option picker: two columns, as high as `want_h` or as the room allows.
+struct OptionGrid {
+  int top = 0, gap = 0, key_w = 0, key_h = 0;
+  static constexpr int COLUMNS = 2;
+  constexpr Rect key(int i) const {
+    return {(i % COLUMNS) * (key_w + gap), top + (i / COLUMNS) * (key_h + gap), key_w, key_h};
+  }
+};
+inline OptionGrid option_grid(int count, int width, int height, int top, int gap, int tight_gap, int want_h, int least_h) {
+  OptionGrid g;
+  const int rows = (count + OptionGrid::COLUMNS - 1) / OptionGrid::COLUMNS, room = height - top;
+  g.top = top;
+  g.gap = rows > 4 && room > 0 ? tight_gap : gap;
+  g.key_w = (width - g.gap) / OptionGrid::COLUMNS;
+  g.key_h = want_h;
+  if (room > 0 && rows > 0) {
+    const int fit = (room - (rows - 1) * g.gap) / rows;
+    if (fit < g.key_h) g.key_h = fit > 0 ? fit : least_h;
+  }
+  return g;
+}
+
+// How many lines `name` takes at `width`: it wraps between words, and a word wider than a line is broken. Never fewer
+// than the label needs. Writes a NUL into `name` while it measures, and puts back what was there.
+template <typename Measure> int wrapped_lines(char *name, int width, Measure &&measure) {
+  if (width < 1) return 1;
+  int lines = 1;
+  char *line = name, *space = nullptr;
+  for (char *p = name;; ++p) {
+    if (*p && *p != ' ') continue;
+    const char end = *p;
+    *p = '\0';
+    int w = measure(line);
+    if (w > width && space) {
+      ++lines;
+      line = space + 1;
+      w = measure(line);
+    }
+    *p = end;
+    space = p;
+    if (w > width) {
+      lines += (w - 1) / width;
+      if (end) ++lines;
+      line = p + 1;
+      space = nullptr;
+    }
+    if (!end) return lines;
+  }
+}
+// How many lines a list of names (one per line, from `text` to `end`) takes at `width`.
+template <typename Measure> int list_lines(const char *text, const char *end, int width, Measure &&measure) {
+  int lines = 0;
+  for (const char *from = text; from < end;) {
+    const char *to = from;
+    while (to < end && *to != '\n') ++to;
+    char name[NAME_BYTES];
+    copy_text(name, sizeof(name), from, to);
+    lines += wrapped_lines(name, width, measure);
+    from = to < end ? to + 1 : to;
+  }
+  return lines;
+}
+// The height of such a list: all of it, or as many whole lines as `room` has (the label ends the last one with dots).
+constexpr int list_height(int lines, int line, int room) {
+  if (line < 1) return 0;
+  const int fit = room / line < 1 ? 1 : room / line;
+  return (lines < 1 ? 1 : lines > fit ? fit : lines) * line;
+}
+
+// Where an alarm list stands: in one column beside the close key, or, when it is too long for the room, in two below it.
+struct ListLayout {
+  int columns = 1;
+  int split = 0;  // where in the text the second column starts (its first name); the text's length without one
+  int top = 0, width = 0, step = 0;  // a column's place and width, and from one column to the next
+  int height[2] = {};
+  int lines = 0, shown = 0;  // of all columns; fewer shown: a column ends with dots
+  bool whole() const { return shown >= lines; }
+};
+template <typename Measure>
+ListLayout list_layout(const char *text, int width, int height, int key, int corner, int title, int gap, int line,
+                       Measure &&measure) {
+  const char *end = text + std::strlen(text);
+  auto column = [&](ListLayout &l, int i, const char *from, const char *to) {
+    const int lines = list_lines(from, to, l.width, measure);
+    l.height[i] = list_height(lines, line, height - l.top);
+    l.lines += lines;
+    const int room = line > 0 ? l.height[i] / line : 0;
+    l.shown += lines < room ? lines : room;
+  };
+  ListLayout one;
+  one.split = static_cast<int>(end - text);
+  one.top = title + gap;
+  one.width = width - corner;
+  column(one, 0, text, end);
+  int names = one.split ? 1 : 0;
+  for (const char *p = text; p < end; ++p) names += *p == '\n';
+  if (one.whole() || names < 2) return one;
+  const char *second = text;
+  for (int n = (names + 1) / 2; n > 0; ++second) n -= *second == '\n';
+  ListLayout two;
+  two.columns = 2;
+  two.split = static_cast<int>(second - text);
+  two.top = head_height(title, key) + gap;
+  two.width = (width - gap) / 2;
+  two.step = two.width + gap;
+  column(two, 0, text, second - 1);
+  column(two, 1, second, end);
+  // Where neither shows all of it, the one that shows more.
+  return two.whole() || two.shown * one.lines > one.shown * two.lines ? two : one;
+}
+
 // ---- Number setpoint stepping and formatting (#57) ----
 
 // Decimal places needed to represent `step` cleanly (0..MAX_NUMBER_DECIMALS).
