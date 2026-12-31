@@ -1,5 +1,11 @@
 # Changelog
 
+## Kiadatlan
+
+- **Valódi kijelzőn még nincs kipróbálva.**
+- **Élő riasztáslista (#32):** a harang ablaka a menet közben érkező, megszűnő vagy cserélődő riasztásokat is a friss nevekkel mutatja. Eddig új rajz (`rev`) érkezéséig a régi lista maradt, vagy az ablak meg sem nyílt.
+- **Trendnyíl (#35):** a nyíl akkor is frissül vagy eltűnik, ha csak a trend változik, az érték nem. A nyíl helye beleszámít az érték újrarajzolt és koppintható területébe, így a csempe jobb szélén sem lóg ki; az érték szövege a nyíl megjelenésekor nem mozdul el, ha van mellette hely.
+
 ## 0.8.0
 
 - **Valódi kijelzőn még nincs kipróbálva.**
