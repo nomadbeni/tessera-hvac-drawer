@@ -858,6 +858,58 @@ inline const Mark *lag_mark(Lag lag) {
 // elements the layer is redrawn as one area.
 static constexpr int MOST_AREAS = 12;
 
+// ---- Popups ----
+
+// How high a popup's first row is: its title. What takes the popup's whole width starts below it.
+constexpr int head_height(int title_line, int close_key) {
+  (void) close_key;
+  return title_line;
+}
+
+// The keys of an option picker: two columns, as high as `want_h` or as the room allows.
+struct OptionGrid {
+  int top = 0, gap = 0, key_w = 0, key_h = 0;
+  static constexpr int COLUMNS = 2;
+  constexpr Rect key(int i) const {
+    return {(i % COLUMNS) * (key_w + gap), top + (i / COLUMNS) * (key_h + gap), key_w, key_h};
+  }
+};
+inline OptionGrid option_grid(int count, int width, int height, int top, int gap, int tight_gap, int want_h, int least_h) {
+  OptionGrid g;
+  const int rows = (count + OptionGrid::COLUMNS - 1) / OptionGrid::COLUMNS, room = height - top;
+  g.top = top;
+  g.gap = rows > 4 && room > 0 ? tight_gap : gap;
+  g.key_w = (width - g.gap) / OptionGrid::COLUMNS;
+  g.key_h = want_h;
+  if (room > 0 && rows > 0) {
+    const int fit = (room - (rows - 1) * g.gap) / rows;
+    if (fit < g.key_h) g.key_h = fit > 0 ? fit : least_h;
+  }
+  return g;
+}
+
+// How many lines a list of names (one per line of `text`) takes at `width`. A name too long for it wraps; between words
+// it may need a little more than its own width.
+template <typename Measure> int list_lines(const char *text, int width, Measure &&measure) {
+  int lines = 0;
+  for (const char *from = text; *from;) {
+    const char *to = std::strchr(from, '\n');
+    if (!to) to = from + std::strlen(from);
+    char name[NAME_BYTES];
+    copy_text(name, sizeof(name), from, to);
+    const int w = measure(name);
+    lines += w <= width || width < 1 ? 1 : w * 5 / 4 / width + 1;
+    from = *to ? to + 1 : to;
+  }
+  return lines;
+}
+// The height of such a list: all of it, or as many whole lines as `room` has (the label ends the last one with dots).
+constexpr int list_height(int lines, int line, int room) {
+  if (line < 1) return 0;
+  const int fit = room / line < 1 ? 1 : room / line;
+  return (lines < 1 ? 1 : lines > fit ? fit : lines) * line;
+}
+
 // ---- Number setpoint stepping and formatting (#57) ----
 
 // Decimal places needed to represent `step` cleanly (0..MAX_NUMBER_DECIMALS).

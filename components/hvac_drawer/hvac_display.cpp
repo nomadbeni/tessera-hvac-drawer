@@ -894,7 +894,7 @@ class TrendPopup : public tessera::Popup, public HvacDrawerPlugin::TrendListener
     b1h_.make(c.parent, theme::ACCENT, theme::ON_ACCENT, plugin_->text("trend_1h"));
     b24h_.make(c.parent, theme::BUTTON, theme::INK, plugin_->text("trend_24h"));
     b7d_.make(c.parent, theme::BUTTON, theme::INK, plugin_->text("trend_7d"));
-    const int by = title_h + gap;
+    const int by = head_height(title_h, c.key) + gap;
     b1h_.place(0, by, bw, key_h);
     b24h_.place(bw + gap, by, bw, key_h);
     b7d_.place(2 * (bw + gap), by, bw, key_h);
@@ -1041,7 +1041,7 @@ class SelectPopup : public tessera::Popup, public HvacDrawerPlugin::SelectListen
     lv_obj_set_size(title_, c.width - c.corner, title_h);
     lv_obj_set_pos(title_, 0, 0);
     ui::set_text(title_, name_[0] ? name_ : plugin_->text("select_title"));
-    top_y_ = title_h + ui::px(10);
+    top_y_ = head_height(title_h, c.key) + ui::px(10);
     status_ = ui::text(c.parent, Font::BODY, theme::MUTED);
     lv_obj_set_size(status_, c.width, ui::line_height(Font::BODY));
     lv_obj_set_pos(status_, 0, top_y_);
@@ -1093,24 +1093,13 @@ class SelectPopup : public tessera::Popup, public HvacDrawerPlugin::SelectListen
       ui::set_text(status_, plugin_->text("select_no_options"));
       return;
     }
-    const int cols = 2;
-    const int rows = (count_ + cols - 1) / cols;
-    const int avail_h = height_ - top_y_;
-    const int gap = (rows > 4 && avail_h > 0) ? ui::px(4) : ui::px(8);
-    const int want_h = ui::mm(9);
-    int key_h = want_h;
-    if (avail_h > 0 && rows > 0) {
-      const int fit_h = (avail_h - (rows - 1) * gap) / rows;
-      if (fit_h < key_h) key_h = fit_h > ui::mm(4) ? fit_h : (fit_h > 0 ? fit_h : ui::mm(4));
-    }
-    const int key_w = (width_ - gap) / cols;
+    const OptionGrid grid = option_grid(count_, width_, height_, top_y_, ui::px(8), ui::px(4), ui::mm(9), ui::mm(4));
     for (int i = 0; i < count_; ++i) {
       const bool active = std::strcmp(opts_[i], current_) == 0;
       keys_[i].make(parent_, active ? theme::ACCENT : theme::BUTTON,
                     active ? theme::ON_ACCENT : theme::INK, opts_[i]);
-      const int col = i % cols;
-      const int row = i / cols;
-      keys_[i].place(col * (key_w + gap), top_y_ + row * (key_h + gap), key_w, key_h);
+      const Rect at = grid.key(i);
+      keys_[i].place(at.x, at.y, at.w, at.h);
     }
   }
   void on_tap() override {
