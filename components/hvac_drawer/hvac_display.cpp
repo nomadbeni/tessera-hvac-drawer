@@ -453,6 +453,10 @@ class PictureView : private HvacDrawerPlugin::Asker {
     if (s.kind == 'V') {
       f = fit_text(s, map_len(map_, s.w), metrics_,
                    [](const char *text, int font) { return ui::text_width(text, SIZES[font]); });
+      if (trend_marked(s)) {
+        const int w = ARROW_GAP + ui::text_width(trend_arrow(s, f.font), SIZES[f.font]);
+        f.arrow = static_cast<uint8_t>(w > 255 ? 255 : w);
+      }
     } else if (s.kind == 'A' && whole(s.text, BELL_COUNT_MOST) > 0) {
       f.width = static_cast<int16_t>(ui::text_width(s.text, SIZES[0]));
     }
@@ -677,6 +681,12 @@ class PictureView : private HvacDrawerPlugin::Asker {
     }
   }
 
+  static constexpr int ARROW_GAP = 2;  // between a value's text and its trend arrow
+  static const char *trend_arrow(const Slot &s, int font) {
+    if (s.trend == '+') return ui::covers("↑", SIZES[font]) ? "↑" : "^";
+    return ui::covers("↓", SIZES[font]) ? "↓" : "v";
+  }
+
   void draw_value(const Pen &pen, const Slot &s, const TextFit &f, const lv_area_t &a) const {
     const Mark *mark = mark_for(s.state);
     if (value_framed(s)) {
@@ -688,12 +698,9 @@ class PictureView : private HvacDrawerPlugin::Asker {
     }
     pen.text(a.x1 + metrics_.pad + lead(s, metrics_), a.y1 + 1, f.width + 2, s.text, SIZES[f.font],
              ui::color(s.state == 'u' ? theme::MUTED : theme::INK));
-    if (s.trend == '+' || s.trend == '-') {
-      const char *arrow = s.trend == '+'
-                              ? (ui::covers("↑", SIZES[f.font]) ? "↑" : "^")
-                              : (ui::covers("↓", SIZES[f.font]) ? "↓" : "v");
-      pen.text(a.x1 + metrics_.pad + lead(s, metrics_) + f.width + 2, a.y1 + 1, ui::px(14), arrow, SIZES[f.font],
-               ui::color(s.trend == '+' ? theme::ACCENT : theme::MUTED));
+    if (trend_marked(s)) {
+      pen.text(a.x1 + metrics_.pad + lead(s, metrics_) + f.width + ARROW_GAP, a.y1 + 1, f.arrow, trend_arrow(s, f.font),
+               SIZES[f.font], ui::color(s.trend == '+' ? theme::ACCENT : theme::MUTED));
     }
   }
 

@@ -521,7 +521,7 @@ inline bool answers_tap(const Slot &a, const Slot &b) {
 
 // Whether an element looks different with the values of `b`.
 inline bool differs(const Slot &a, const Slot &b) {
-  return a.state != b.state || std::strcmp(a.text, b.text) != 0;
+  return a.state != b.state || a.trend != b.trend || std::strcmp(a.text, b.text) != 0;
 }
 
 // Takes over what may change without a new `rev`: `doc` is the drawing that shows, `next` the same one with other
@@ -534,6 +534,9 @@ struct Change {
 };
 template <typename Touch, typename Fit> Change take_values(Doc &doc, const Doc &next, int most, Touch &&touch, Fit &&fit) {
   Change c;
+  // The bells' lists are no element's: taken also when no element looks different.
+  std::memcpy(doc.alarm_names_raw, next.alarm_names_raw, sizeof(doc.alarm_names_raw));
+  std::memcpy(doc.alarm_active_raw, next.alarm_active_raw, sizeof(doc.alarm_active_raw));
   for (int i = 0; i < doc.slot_count; ++i) c.slots += differs(doc.slots[i], next.slots[i]);
   c.all = c.slots > most;
   for (int i = 0; i < doc.slot_count && c.slots; ++i) {
@@ -614,6 +617,8 @@ constexpr bool state_known(char s) {
 constexpr bool value_marked(const Slot &s) { return s.kind == 'V' && s.state != '-'; }
 // The card draws the plate under a value into the picture; only an alarm gets a ground and an edge of its own.
 constexpr bool value_framed(const Slot &s) { return s.kind == 'V' && s.state == 'f'; }
+// A trend arrow stands behind the text of a value that rises or falls.
+constexpr bool trend_marked(const Slot &s) { return s.kind == 'V' && (s.trend == '+' || s.trend == '-'); }
 constexpr int lead(const Slot &s, const Metrics &k) { return value_marked(s) ? 2 * k.mini + k.pad : 0; }
 
 // The largest of the text sizes up to the slot's own in which the text fits its width. One that fits in none keeps the
@@ -642,7 +647,7 @@ inline Rect slot_rect(const Mapping &m, const Slot &s, const TextFit &f, const M
       if (!s.text[0] && s.state == '-') return r;
       const int gap = s.text[0] ? 0 : k.pad, content = lead(s, k) - (value_marked(s) ? gap : 0) + f.width;
       const int spare = map_len(m, s.w) - content;
-      r.w = content + 2 * k.pad;
+      r.w = content + f.arrow + 2 * k.pad;  // the text is aligned without the arrow, so it stands still when that comes
       r.h = k.line[f.font > 2 ? 2 : f.font] + 2;
       r.x = x - k.pad + (s.opt == 'c' ? spare / 2 : s.opt == 'r' ? spare : 0);
       r.y = y - 1;
