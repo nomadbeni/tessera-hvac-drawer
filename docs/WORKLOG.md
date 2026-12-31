@@ -11,6 +11,7 @@ A legújabb bejegyzés alul. Röviden: mi készült el, mi maradt nyitva, mit ke
 
 ## 2026-12-31 – Claude (Anthropic) – ablakok elrendezése és gombjai (#33, #41, #42)
 
-- A felugró ablakok méretei a `hvac_display.h` „Popups” részében számolódnak (`head_height`, `option_grid`, `list_lines`, `list_height`), LVGL nélkül tesztelve öt kijelző méretével.
+- A felugró ablakok méretei a `hvac_display.h` „Popups” részében számolódnak (`head_height`, `option_grid`, `list_layout`), LVGL nélkül tesztelve a rögzített Tessera-változat összes táblájának méretével, fekvő és álló helyzetben.
+- A riasztáslista egy hasáb; ha nem fér el, kettő. Ez 12 névnél a három 3,5″-os táblán (`jc3248w535`, `waveshare35`, `wt32sc01plus`) fordul elő. Átlagos betűszélességnél 12 darab 24 bájtos név mindenhol elfér; csupa nagybetűs, hosszú nevekből ezeken a táblákon fekve 10 látszik, a többit „…” jelzi.
 - Később megjelenő gombot is az `open()` alatt kell létrehozni (`PopupKey::make`, `hide`), a válasz csak feliratot és helyet ad neki (`show_as`). Ezt a `test_popup_code` a forrásból ellenőrzi.
 - Nyitva: 320×240-en 11–12 opciónál a gombok csak kb. 18 képpont magasak (eddig 22), mert a bezáró gomb alatt kevesebb a hely. Valódi kijelzőn nincs kipróbálva (`docs/KIJELZOS-PROBA.md` 3.6–3.8).

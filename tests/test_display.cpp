@@ -714,17 +714,46 @@ static void test_lag() {
   }
 }
 
-// The room of a popup on some screens of Tessera, in pixels: its width (WIDE and ALERT) and most height, the close key in
-// its top right corner with its gap, the line heights of the title and the body, and 7 mm of glass.
+// The room of a popup on every board of the pinned Tessera (its boards.json, both ways up), in pixels: its width (WIDE and
+// ALERT) and most height, the close key in its top right corner with its gap, the line heights of the title and the body,
+// 7 mm of glass, ui::px(8) and the size of the body's letters.
 struct PopupRoom {
-  int wide, alert, height, key, corner, title, body, mm7;
+  int wide, alert, height, key, corner, title, body, mm7, gap, letter;
 };
 static const PopupRoom ROOMS[] = {
-    {258, 258, 178, 40, 46, 13, 13, 40},    // 320x240
-    {410, 298, 250, 46, 53, 15, 15, 46},    // 480x320
-    {390, 374, 390, 60, 70, 21, 19, 48},    // 480x480
-    {686, 480, 366, 77, 90, 27, 23, 61},    // 800x480
-    {1202, 472, 440, 66, 75, 19, 16, 42},   // 1280x800
+    {178, 178, 258, 40, 46, 13, 13, 40, 8, 11},  // 240x320 cyd, cyd9342
+    {258, 258, 178, 40, 46, 13, 13, 40, 8, 11},  // 320x240 cyd, cyd9342
+    {234, 234, 394, 58, 68, 20, 19, 46, 8, 16},  // 320x480 jc3248w535, waveshare35, wt32sc01plus
+    {242, 242, 368, 51, 60, 18, 16, 40, 7, 14},  // 320x480 freenovefnk0104s
+    {258, 258, 272, 41, 47, 13, 13, 41, 8, 11},  // 320x480 hosyond40
+    {394, 363, 234, 58, 68, 20, 19, 46, 8, 16},  // 480x320 jc3248w535, waveshare35, wt32sc01plus
+    {402, 317, 242, 51, 60, 18, 16, 40, 7, 14},  // 480x320 freenovefnk0104s
+    {418, 264, 258, 41, 47, 13, 13, 41, 8, 11},  // 480x320 hosyond40
+    {390, 374, 390, 60, 70, 21, 19, 48, 8, 16},  // 480x480 guition, waveshare4b, waveshare4v4
+    {390, 378, 390, 61, 71, 21, 19, 48, 8, 16},  // 480x480 sensecapd1
+    {358, 358, 600, 83, 97, 29, 26, 66, 11, 22},  // 480x800 reterminalsticky
+    {366, 366, 556, 77, 90, 27, 23, 61, 10, 20},  // 480x800 jc4880p443, waveshare43, waveshare43c
+    {382, 382, 478, 66, 77, 23, 21, 52, 9, 18},  // 480x800 jc8048w550ci, waveshare5
+    {410, 292, 444, 47, 55, 16, 15, 37, 6, 13},  // 480x800 sunton8048s070, waveshare7
+    {414, 273, 446, 44, 51, 15, 14, 35, 6, 12},  // 480x800 reterminale1001
+    {678, 518, 358, 83, 97, 29, 26, 66, 11, 22},  // 800x480 reterminalsticky
+    {686, 480, 366, 77, 90, 27, 23, 61, 10, 20},  // 800x480 jc4880p443, waveshare43, waveshare43c
+    {702, 412, 382, 66, 77, 23, 21, 52, 9, 18},  // 800x480 jc8048w550ci, waveshare5
+    {730, 292, 338, 47, 55, 16, 15, 37, 6, 13},  // 800x480 sunton8048s070, waveshare7
+    {734, 286, 316, 44, 51, 15, 14, 35, 6, 12},  // 800x480 reterminale1001
+    {586, 562, 586, 90, 105, 32, 28, 71, 12, 24},  // 720x720 wavesharep4
+    {934, 374, 434, 60, 70, 21, 19, 48, 8, 16},  // 1024x600 jc1060p470, jc1060p470v2, waveshare7b, ...
+    {962, 377, 328, 52, 59, 14, 13, 33, 6, 11},  // 1024x600 crowpanel101
+    {510, 374, 568, 60, 70, 21, 19, 48, 8, 16},  // 600x1024 jc1060p470, jc1060p470v2, waveshare7b, ...
+    {538, 258, 582, 52, 59, 14, 13, 33, 6, 11},  // 600x1024 crowpanel101
+    {1126, 649, 566, 104, 121, 36, 33, 82, 14, 28},  // 1280x720 tab5
+    {1170, 465, 539, 74, 86, 26, 23, 59, 10, 20},  // 1280x720 wavesharep47
+    {566, 566, 752, 104, 121, 36, 33, 82, 14, 28},  // 720x1280 tab5
+    {610, 465, 712, 74, 86, 26, 23, 59, 10, 20},  // 720x1280 wavesharep47
+    {1182, 462, 483, 83, 94, 23, 21, 53, 9, 18},  // 1280x800 reterminald1001
+    {1202, 472, 440, 66, 75, 19, 16, 42, 7, 14},  // 1280x800 jc8012p4a1, jc8012p4a1v2, jc8012p4a1v3, ...
+    {702, 416, 718, 83, 94, 23, 21, 53, 9, 18},  // 800x1280 reterminald1001
+    {722, 330, 728, 66, 75, 19, 16, 42, 7, 14},  // 800x1280 jc8012p4a1, jc8012p4a1v2, jc8012p4a1v3, ...
 };
 
 static void test_popups() {
@@ -736,32 +765,63 @@ static void test_popups() {
     const int head = head_height(m.title, m.key);
     // Issue #33: no key of an option picker or of the trend's three lies under the close key, and all are in the room.
     for (int count = 1; count <= 12; ++count) {
-      const OptionGrid g = option_grid(count, m.wide, m.height, head + 10, 8, 4, m.mm7 * 9 / 7, m.mm7 * 4 / 7);
+      const OptionGrid g = option_grid(count, m.wide, m.height, head + m.gap * 5 / 4, m.gap, m.gap / 2, m.mm7 * 9 / 7, m.mm7 * 4 / 7);
       for (int i = 0; i < count; ++i) {
         const Rect a = g.key(i);
         CHECK(!meet(a, close) && a.x >= 0 && a.x + a.w <= m.wide && a.y + a.h <= m.height && a.h >= m.body);
         for (int j = 0; j < i; ++j) CHECK(!meet(a, g.key(j)));
       }
     }
-    CHECK(!meet({0, head + 8, m.wide, m.mm7 * 8 / 7}, close) && head >= m.title);
+    CHECK(!meet({0, head + m.gap, m.wide, m.mm7 * 8 / 7}, close) && head >= m.title);
 
-    // Issue #41: twelve names of one line each all show, whole.
-    std::string names;
-    for (int i = 0; i < 12; ++i) names += (i ? "\n" : "") + std::string("Szivattyú 1");
-    const int glyph = m.body / 2;
-    auto measure = [glyph](const char *s) { return static_cast<int>(std::strlen(s)) * glyph; };
-    const int lines = list_lines(names.c_str(), m.alert - m.corner, measure);
-    CHECK(lines == 12 && list_height(lines, m.body, m.height - m.title - 8) == 12 * m.body);
+    // Issue #41: twelve names all show, whole and clear of the close key, on every board, also the longest the contract
+    // has (24 bytes). In Roboto a letter of such names is 0.46 of the font's size wide. The three 3.5 inch boards on
+    // their side have room for ten lines, so there the list takes two columns.
+    const bool low = m.height == 234;
+    auto check = [&](const char *name, int percent) {
+      auto measure = [&](const char *s) { return (static_cast<int>(std::strlen(s)) * m.letter * percent + 99) / 100; };
+      std::string names;
+      for (int i = 0; i < 12; ++i) names += (i ? "\n" : "") + std::string(name);
+      const ListLayout l = list_layout(names.c_str(), m.alert, m.height, m.key, m.corner, m.title, m.gap, m.body, measure);
+      for (int c = 0; c < l.columns; ++c) {
+        const Rect a{c * l.step, l.top, l.width, l.height[c]};
+        CHECK(!meet(a, {m.alert - m.key, 0, m.key, m.key}) && a.x + a.w <= m.alert && a.y + a.h <= m.height);
+        CHECK(a.y >= m.title && a.h % m.body == 0 && a.h > 0);
+      }
+      if (l.columns == 2) CHECK(l.step >= l.width + m.gap && l.split == static_cast<int>(std::strlen(name) + 1) * 6);
+      else CHECK(l.split == static_cast<int>(names.size()));
+      return l;
+    };
+    for (const char *name : {"Szivattyú 1", "Kazán hibajel", "Puffer felso homerseklet"}) {
+      const ListLayout l = check(name, 46);
+      CHECK(l.whole());
+      // The longest wrap in the 3.5 inch boards' upright column; the others stand on a line each.
+      if (std::strlen(name) < 20) CHECK(l.lines == 12 && l.columns == (low ? 2 : 1));
+    }
+    // Much wider letters (all capitals) wrap; where they do not fit the label ends with dots, still within the room.
+    const ListLayout wide = check("PUFFER FELSO HOMERSEKLET", 65);
+    if (low) CHECK(!wide.whole() && wide.columns == 1 && wide.shown == 10);
   }
   // A title higher than the close key keeps its height.
   CHECK(head_height(50, 40) == 50);
   // A list is as high as its lines, and in a low room it ends with a whole line.
   CHECK(list_height(3, 13, 157) == 39 && list_height(12, 13, 157) == 156 && list_height(12, 13, 155) == 143);
   CHECK(list_height(0, 13, 157) == 13 && list_height(5, 13, 3) == 13 && list_height(5, 0, 100) == 0);
-  // A long name wraps and takes more lines; an empty list has none.
+  // A long name wraps between its words and takes more lines, a long word is broken; an empty list has none.
   auto measure = [](const char *s) { return static_cast<int>(std::strlen(s)) * 10; };
-  CHECK(list_lines("", 100, measure) == 0 && list_lines("Fagy", 100, measure) == 1);
-  CHECK(list_lines("Fagy\nPuffer 1", 100, measure) == 2 && list_lines("Fagy\nPuffer felso homerseklet", 150, measure) == 3);
+  auto lines = [&](const char *s, int width) { return list_lines(s, s + std::strlen(s), width, measure); };
+  CHECK(lines("", 100) == 0 && lines("Fagy", 100) == 1 && lines("Fagy\nPuffer 1", 100) == 2);
+  CHECK(lines("Fagy\nPuffer felso homerseklet", 150) == 3 && lines("Puffer felso homerseklet", 240) == 1);
+  CHECK(lines("Puffer felso homerseklet", 120) == 2 && lines("Puffer felso homerseklet", 119) == 3);
+  CHECK(lines("Fagy Fagy Fagy Fagy", 90) == 2 && lines("abcdefghijklmnopqrst", 100) == 2 && lines("Fagy", 0) == 1);
+  CHECK(lines("a abcdefghijklmnopqrst b", 100) >= 3);
+  // An odd list has the longer half in front, and one name never makes two columns.
+  ListLayout l = list_layout("a\nb\nc\nd\ne", 100, 50, 20, 25, 10, 5, 10, measure);
+  CHECK(l.columns == 2 && l.split == 6 && l.top == 25 && l.height[0] == 20 && l.height[1] == 20 && !l.whole());
+  l = list_layout("Puffer felso homerseklet", 60, 30, 20, 25, 10, 5, 10, measure);
+  CHECK(l.columns == 1 && l.split == 24 && !l.whole() && l.height[0] == 10);
+  l = list_layout("", 100, 50, 20, 25, 10, 5, 10, measure);
+  CHECK(l.columns == 1 && l.split == 0 && l.whole() && l.height[0] == 10);
 }
 
 // Issues #33, #41 and #42 in the code of the popups, which needs LVGL and so is only read here.
@@ -773,10 +833,11 @@ static void test_popup_code() {
   };
   const std::string display = read_file("components/hvac_drawer/hvac_display.cpp");
   const std::string schema = read_file("components/hvac_drawer/hvac_drawer.cpp");
-  for (const char *name : {"TrendPopup", "SelectPopup"})
-    CHECK(body_of(display, name).find("head_height(title_h, c.key)") != std::string::npos);
+  // The two places the keys start from, not only the title's.
+  CHECK(body_of(display, "TrendPopup").find("const int by = head_height(title_h, c.key) + gap;") != std::string::npos);
+  CHECK(body_of(display, "SelectPopup").find("top_y_ = head_height(title_h, c.key) + ui::px(10);") != std::string::npos);
   const std::string list = body_of(display, "AlarmListPopup");
-  CHECK(list.find("list_height(") != std::string::npos && list.find("ui::mm(") == std::string::npos);
+  CHECK(list.find("list_layout(") != std::string::npos && list.find("ui::mm(") == std::string::npos);
   // Tessera takes ui::takes_taps, which PopupKey::make calls, in a popup's open() only.
   int made = 0;
   for (const auto &[code, name] : {std::pair<const std::string &, const char *>(display, "TapPopup"), {display, "TrendPopup"},

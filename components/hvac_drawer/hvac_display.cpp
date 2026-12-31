@@ -854,24 +854,29 @@ class AlarmListPopup : public tessera::Popup {
     lv_obj_set_size(title_, c.width - c.corner, title_h);
     lv_obj_set_pos(title_, 0, 0);
     ui::set_text(title_, plugin_->text("alarm_list_title"));
-    body_ = ui::text(c.parent, Font::BODY, theme::INK);
-    // Beside the close key, not below it: on a low screen twelve names need the room.
-    const int width = c.width - c.corner, top = title_h + gap;
-    const int lines = list_lines(lines_, width, [](const char *name) { return ui::text_width(name, Font::BODY); });
-    lv_obj_set_size(body_, width, list_height(lines, ui::line_height(Font::BODY), c.height - top));
-    lv_obj_set_pos(body_, 0, top);
-    ui::set_text(body_, lines_);
+    const ListLayout list = list_layout(lines_, c.width, c.height, c.key, c.corner, title_h, gap, ui::line_height(Font::BODY),
+                                        [](const char *name) { return ui::text_width(name, Font::BODY); });
+    for (int i = 0; i < list.columns; ++i) {
+      body_[i] = ui::text(c.parent, Font::BODY, theme::INK);
+      lv_obj_set_size(body_[i], list.width, list.height[i]);
+      lv_obj_set_pos(body_[i], i * list.step, list.top);
+    }
+    // Without the line break between the two columns.
+    const std::string names = lines_;
+    ui::set_text(body_[0], list.columns > 1 ? names.substr(0, list.split - 1) : names);
+    if (list.columns > 1) ui::set_text(body_[1], names.substr(list.split));
   }
   void on_theme() override {
     ui::set_color(title_, theme::INK);
-    ui::set_color(body_, theme::INK);
+    for (lv_obj_t *body : body_)
+      if (body) ui::set_color(body, theme::INK);
   }
   void on_tap() override { tessera::close_popup(plugin_); }
 
  private:
   HvacDrawerPlugin *plugin_;
   char lines_[ALARM_RAW_BYTES] = {};
-  lv_obj_t *title_ = nullptr, *body_ = nullptr;
+  lv_obj_t *title_ = nullptr, *body_[2] = {};
 };
 
 // Opens on tap of a V value with trend:1 (fmt 3). Asks the integration via tessera::send()
