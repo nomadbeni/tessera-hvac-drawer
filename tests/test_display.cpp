@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "../components/hvac_drawer/hvac_display.h"
+#include "card_layouts.h"
 
 using namespace hvac_drawer::display;
 
@@ -530,7 +531,7 @@ static void test_live_changes() {
   auto take = [&](Doc &doc, const Doc &next) {
     touched.clear();
     fitted.clear();
-    return take_values(doc, next, MOST_AREAS, [&](int i) { touched.push_back(i); }, [&](int i) { fitted.push_back(i); });
+    return take_values(doc, next, MOST_AREAS, -1, [&](int i) { touched.push_back(i); }, [&](int i) { fitted.push_back(i); });
   };
   auto names = [](const Doc &doc, int bell) {
     char out[ALARM_RAW_BYTES];
@@ -637,30 +638,11 @@ static void test_taps() {
   CHECK(!answers_tap(slot('V', 0, 0, 9, 'l', '-', "1"), slot('V', 0, 0, 9, 'l', '-', "-1")));
   CHECK(answers_tap(slot('V', 0, 0, 9, 'l', '-', "Ki"), slot('V', 0, 0, 9, 'l', '-', "Be")));
   CHECK(!answers_tap(slot('P', 0, 0, 9, 0, '-', "1"), slot('P', 0, 0, 9, 0, '-', "2")));
-  // Issue #37: a number that was set answers on its own area only, a switch still not by a number.
-  Tap set;
-  set.x = 100, set.y = 100, set.w = 60, set.h = 40;
-  auto number = [](int x, int y, const char *text) { return slot('V', x, y, 50, 'l', '-', text); };
-  CHECK(!answers_tap(number(105, 110, "21,5"), number(105, 110, "22,0"), &set));
-  for (bool select : {false, true}) {
-    set.is_select = select;
-    set.is_number = !select;
-    CHECK(answers_tap(number(105, 110, "21,5"), number(105, 110, "22,0"), &set));
-    CHECK(answers_tap(number(60, 100, "21,5"), number(60, 100, "22,0"), &set));
-    CHECK(!answers_tap(number(105, 110, "21,5"), number(105, 110, "21,5"), &set));
-    for (const auto &[x, y] : {std::pair<int, int>{50, 110}, {160, 110}, {105, 99}, {105, 140}})
-      CHECK(!answers_tap(number(x, y, "21,5"), number(x, y, "22,0"), &set));
-    CHECK(answers_tap(slot('M', 0, 0, 0, 0, 'x', ""), slot('M', 0, 0, 0, 0, 'r', ""), &set));
+  // Issue #37: a number answers only where the value that was set may show, a switch never by a number.
+  for (char kind : {'V', 'P'}) {
+    CHECK(answers_tap(slot(kind, 0, 0, 9, 'l', '-', "40"), slot(kind, 0, 0, 9, 'l', '-', "60"), true));
+    CHECK(!answers_tap(slot(kind, 0, 0, 9, 'l', '-', "40"), slot(kind, 0, 0, 9, 'l', '-', "40"), true));
   }
-  // The same through the update of the drawing.
-  Doc now, next;
-  now.slot_count = next.slot_count = 1;
-  now.slots[0] = number(105, 110, "21,5");
-  next.slots[0] = number(105, 110, "22,0");
-  Doc again = now;
-  auto nothing = [](int) {};
-  CHECK(!take_values(again, next, MOST_AREAS, nothing, nothing).answered);
-  CHECK(take_values(now, next, MOST_AREAS, nothing, nothing, &set).answered);
 
   // Issue #37: a popup's drawing is gone with another `rev`, and when the entity has no drawing.
   CHECK(!drawing_gone("", "2026-12-31T10:00:00", "0123abcd", "0123abcd") && !drawing_gone(nullptr, "unknown", "0123abcd", "0123abcd"));
@@ -894,11 +876,36 @@ static void test_popup_code() {
     has(name, "plugin_->end_question(");
     has(name, "plugin_->tell_tap(entity_, rev_, index_, ");
   }
+  // What they close with, and the area that waits, reach the functions that decide.
+  auto code_has = [&](const std::string &words) {
+    if (display.find(words) == std::string::npos) std::printf("hvac_display.cpp has no: %s\n", words.c_str());
+    CHECK(display.find(words) != std::string::npos);
+  };
+  code_has("void close_when_gone(HvacDrawerPlugin *plugin, JsonObjectConst data, const char *rev) {\n"
+           "  if (drawing_gone(data[\"wait\"] | \"\", data[\"state\"] | \"\", data[\"attributes\"][\"rev\"] | \"\", rev)) "
+           "tessera::close_popup(plugin);\n}");
+  code_has("take_values(doc_, next, MOST_AREAS, pending_, ");
+  code_has("const bool missed = misses_answer(doc_, pending_, pending_value_);");
+  code_has("if (missed) note(");
+  code_has("sent(last.index, last.sent, last.value);");
+  has("NumberPopup", "send_number(entity_, rev_, index_, value_), value_);");
   // Issue #38: a request goes out in its turn only, and a refusal is not "no data" before the next try.
   has("TrendPopup", "void on_interval(uint32_t) override { ask_in_turn(); }");
   has("TrendPopup", "if (!pace_.due(now)) return;");
   has("TrendPopup", "if (!pace_.refused(msg[\"error\"] | \"\")) no_data();");
   has("TrendPopup", "pace_.sent(last.ms)");
+  has("TrendPopup", "if (req_id_) plugin_->tell_history(entity_, slot_, now);");
+  // Choosing a span or asking for it leaves the curve that shows; only no_data() and an answer take it away.
+  const std::string trend = body_of(display, "TrendPopup");
+  for (const char *name : {"  void request_history(int hours) {", "  void ask_in_turn() {"}) {
+    const size_t from = trend.find(name), to = trend.find("\n  }\n", from);
+    CHECK(from != std::string::npos && to != std::string::npos);
+    const std::string body = trend.substr(from, to - from);
+    CHECK(body.find("count_") == std::string::npos && body.find("points_") == std::string::npos);
+    const size_t none = body.find("no_data()");
+    CHECK(none == std::string::npos || body.find("if (req_id_) plugin_->tell_history(entity_, slot_, now);\n    else no_data();") != std::string::npos);
+    CHECK(none == std::string::npos || body.find("no_data()", none + 1) == std::string::npos);
+  }
   // Issue #39: the two step keys take fast taps, the other two do not.
   has("NumberPopup", "bool tap_repeats() override {");
   has("NumberPopup", "return minus_key_.hit(at.x, at.y) || plus_key_.hit(at.x, at.y);");
@@ -933,6 +940,80 @@ static void test_docs() {
           text.substr(from, to - from).find("v2") == std::string::npos);
   }
   CHECK(read_file("components/hvac_drawer/hvac_display.h").find("`hvac-display` 1 to 3)") != std::string::npos && FMT == 3);
+}
+
+// Issue #37: what shows the value that a tap area sets, on drawings the card itself laid out (tests/card_layouts.h).
+static void test_set_values() {
+  auto nothing = [](int) {};
+  int valves = 0, valve_bars_off = 0, labels = 0, unknown = 0, unknown_missed = 0;
+  for (const auto &layout : card_layouts::LAYOUTS) {
+    auto drawing = std::make_unique<Doc>();
+    Doc &doc = *drawing;
+    CHECK(parse_description(layout.d, doc) == Issue::NONE && doc.tap_count > 0);
+    for (int i = 0; i < doc.slot_count; ++i) std::strcpy(doc.slots[i].text, "40");
+    std::istringstream areas(layout.own);
+    std::string area;
+    for (int tap = 0; tap < doc.tap_count; ++tap) {
+      area.clear();
+      std::getline(areas, area, ';');
+      CHECK(doc.taps[tap].is_number);
+      std::set<int> own;
+      std::istringstream list(area);
+      for (std::string one; std::getline(list, one, ',');) own.insert(std::stoi(one));
+      if (own.empty()) {
+        // The value shows nowhere, so nothing is missing.
+        ++unknown;
+        unknown_missed += misses_answer(doc, tap, 60);
+        continue;
+      }
+      for (int i : own) {
+        // Setting it from 40 to 60 is answered by the element that shows it, on this area only.
+        auto now = std::make_unique<Doc>(doc), next = std::make_unique<Doc>(doc);
+        std::strcpy(next->slots[i].text, "60");
+        const bool answered = take_values(*now, *next, MOST_AREAS, tap, nothing, nothing).answered;
+        if (!answered) std::printf("no answer: tap %d, element %d of %s\n", tap, i, layout.d);
+        CHECK(answered);
+        CHECK(!misses_answer(*now, tap, 60));
+        *now = doc;
+        CHECK(!take_values(*now, *next, MOST_AREAS, -1, nothing, nothing).answered);
+        now->taps[tap].is_number = false;
+        CHECK(!take_values(*now, *next, MOST_AREAS, tap, nothing, nothing).answered);
+        const Slot &s = doc.slots[i];
+        const Tap &t = doc.taps[tap];
+        if (s.kind == 'V') {
+          // Another value close by is no answer, and one that did not change is said.
+          ++labels;
+          CHECK(misses_answer(doc, tap, 60));
+          for (int k = 0; k < doc.slot_count; ++k) CHECK(k == i || shows_tap(doc, tap, k) == Shows::NO);
+        } else if (layout.kind == card_layouts::VALVE) {
+          ++valves;
+          valve_bars_off += s.y >= t.y + t.h;
+          CHECK(misses_answer(doc, tap, 60) == (shows_tap(doc, tap, i) == Shows::SURE));
+        }
+      }
+    }
+  }
+  std::printf("test_display: %d valve bars (%d under the area), %d labels, %d areas without a value (%d told as missed)\n",
+              valves, valve_bars_off, labels, unknown, unknown_missed);
+  CHECK(valves >= 70 && valve_bars_off >= 60 && labels > 200 && unknown > 20);
+  CHECK(unknown_missed == 0);
+
+  // A value rounded to the same words is no miss; a switch without an answer is one, and so is no area at all none.
+  CHECK(reads("22 °C", 21.5) && reads("21,5 °C", 21.5) && reads("-3.50", -3.5) && reads("P1: 21", 21.4) && reads("40", 40));
+  CHECK(!reads("21,5", 22) && !reads("22", 21.4) && !reads("3", -3) && !reads("", 0) && !reads("22", NAN) && !reads("--", 0));
+  Doc doc;
+  doc.width = doc.height = 480;
+  doc.slot_count = doc.tap_count = 1;
+  doc.slots[0] = slot('V', 104, 114, 40, 'l', '-', "22");
+  doc.taps[0].x = 100, doc.taps[0].y = 98, doc.taps[0].w = doc.taps[0].h = 48;
+  CHECK(misses_answer(doc, 0, 21.5) && !misses_answer(doc, -1, NAN) && !misses_answer(doc, 1, NAN));
+  doc.taps[0].is_number = true;
+  CHECK(!misses_answer(doc, 0, 21.5) && misses_answer(doc, 0, 23));
+  doc.taps[0].is_number = false;
+  doc.taps[0].is_select = true;
+  CHECK(misses_answer(doc, 0, NAN));
+  doc.slots[0].x = 200;
+  CHECK(!misses_answer(doc, 0, NAN));
 }
 
 // Issue #38: an integration that answers a value's history once in 2 seconds, and a finger that changes the span.
@@ -1042,6 +1123,7 @@ int main() {
   test_lag();
   test_popups();
   test_popup_code();
+  test_set_values();
   test_history_pace();
   test_docs();
   test_files();

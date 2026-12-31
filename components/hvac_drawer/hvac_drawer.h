@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cmath>
+
 #include "esphome/components/smart_display/plugin_api.h"
 #include "esphome/core/component.h"
 #include "hvac_schema.h"
@@ -25,8 +27,9 @@ class HvacDrawerPlugin : public esphome::Component, public tessera::Plugin {
     tessera::Text entity, rev;
     int index = -1;
     bool sent = false;
+    double value = NAN;  // the number that was set
   };
-  void tell_tap(const char *entity, const char *rev, int index, bool sent);
+  void tell_tap(const char *entity, const char *rev, int index, bool sent, double value = NAN);
   const SentTap &sent_tap() const { return sent_tap_; }
 
   // Who asked the question that shows, so its mark goes the moment the popup does, whatever closed it. One popup shows

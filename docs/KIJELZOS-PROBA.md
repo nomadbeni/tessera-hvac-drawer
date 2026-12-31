@@ -95,6 +95,7 @@ A Tessera a kapcsolat elvesztéséről nem szól a pluginnak, ezért a plugin ez
 | 8.9 | Tartományon kívüli élő érték: ha a HA-beli élő érték a `min .. max` tartományon kívül esik (pl. `< min` vagy `> max`), nyisd meg az ablakot, és léptetés nélkül koppints a **Beállítás** gombra. | Megnyitáskor szándékosan a tartomány határára vágott (`min` vagy `max`) érték látszik, a léptetés nélküli **Beállítás** pedig nem küld `hvac_drawer.set_number` hívást (nincs nem kért írás). | |
 | 8.10 | Koppints a `+` gombra tízszer, kb. 0,3 másodpercenként (pl. 21,5-ről 0,5-ös lépéssel), majd ugyanígy a `−` gombra. | Mind a tíz lépés megérkezik (26,5, majd újra 21,5). A **Mégse** és a **Beállítás** gyors dupla koppintásra is csak egyszer hat. | |
 | 8.11 | Állíts be új értéket, majd egy másik próbán válassz új opciót. Ugyanez kapcsolat nélkül is. | Az ablak alatt az érintett terület keretben van, küldés után alul „Elküldve, várakozás a változásra...” látszik, és az új érték megjelenésekor eltűnik. Kapcsolat nélkül: „Nem ment el: nincs kapcsolat a Home Assistanttal.” | |
+| 8.12 | Állíts `number` entitással vezérelt szelepet 40%-ról 60%-ra, majd olyan elemet, amelynek az értéke nem látszik a rajzon, és várj 15 másodpercet. | A szelep alatti sáv elmozdulásakor az „Elküldve…” sor eltűnik. A másik elemnél 10 másodperc után tűnik el, „Nem látszik változás” egyiknél sem jelenik meg. | |
 
 ## 9. Az `fmt` 3 funkciói és ablakai
 

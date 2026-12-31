@@ -336,8 +336,9 @@ class PictureView : private HvacDrawerPlugin::Asker {
     const uint32_t now = esphome::millis();
     if (pending_ >= 0 && now - pending_ms_ >= ANSWER_MS) {
       const bool value = pending_ < doc_.tap_count && (doc_.taps[pending_].is_number || doc_.taps[pending_].is_select);
+      const bool missed = misses_answer(doc_, pending_, pending_value_);
       mark_tap(-1);
-      note(value ? "tap_no_new_value" : "tap_no_answer");
+      if (missed) note(value ? "tap_no_new_value" : "tap_no_answer");
     }
     if (note_key_ && now - note_ms_ >= NOTE_MS) note_key_ = nullptr;
     if (picture_ == Picture::WAITING && none_seen_ && now - asked_ms_ >= PICTURE_GRACE_MS) picture_ = Picture::MISSING;
@@ -466,8 +467,8 @@ class PictureView : private HvacDrawerPlugin::Asker {
 
   // The same drawing with other values: only what differs is drawn again.
   void change_to(const Doc &next) {
-    const Change change = take_values(doc_, next, MOST_AREAS, [this](int i) { touch(rect(i)); }, [this](int i) { fit(i); },
-                                      pending_ >= 0 && pending_ < doc_.tap_count ? &doc_.taps[pending_] : nullptr);
+    const Change change =
+        take_values(doc_, next, MOST_AREAS, pending_, [this](int i) { touch(rect(i)); }, [this](int i) { fit(i); });
     if (change.all) lv_obj_invalidate(layer_);
     if (change.answered && pending_ >= 0) {
       mark_tap(-1);
@@ -623,8 +624,9 @@ class PictureView : private HvacDrawerPlugin::Asker {
   void touch_tap(int index) {
     if (index >= 0 && index < doc_.tap_count) touch(tap_rect(map_, doc_.taps[index], finger()));
   }
-  void sent(int index, bool went) {
+  void sent(int index, bool went, double value = NAN) {
     note_key_ = nullptr;
+    pending_value_ = value;
     if (went) {
       mark_tap(-1);
       mark_tap(index);
@@ -638,7 +640,7 @@ class PictureView : private HvacDrawerPlugin::Asker {
     const auto &last = plugin_->sent_tap();
     if (last.number == seen_tap_) return;
     seen_tap_ = last.number;
-    if (same_drawing(doc_, entity_, last.entity.c_str(), last.rev.c_str())) sent(last.index, last.sent);
+    if (same_drawing(doc_, entity_, last.entity.c_str(), last.rev.c_str())) sent(last.index, last.sent, last.value);
   }
 
   // ---- Drawing ----
@@ -763,6 +765,7 @@ class PictureView : private HvacDrawerPlugin::Asker {
   Lag lag_ = Lag::NONE;     // what the badge in the corner says
   int asking_ = -1;   // the tap area the popup asks about
   int pending_ = -1;  // the tap area that was sent and has no answer yet
+  double pending_value_ = NAN;  // the number it was set to
   Picture picture_ = Picture::NONE;
   bool note_size_ = false;
   bool none_seen_ = false;  // the app said "no picture" for this address while it was still new
@@ -1330,7 +1333,7 @@ class NumberPopup : public tessera::Popup, public HvacDrawerPlugin::NumberListen
     }
     if (save_key_.hit(at.x, at.y)) {
       done_ = true;
-      if (changed_) plugin_->tell_tap(entity_, rev_, index_, send_number(entity_, rev_, index_, value_));
+      if (changed_) plugin_->tell_tap(entity_, rev_, index_, send_number(entity_, rev_, index_, value_), value_);
       tessera::close_popup(plugin_);
       return;
     }
@@ -1483,12 +1486,13 @@ void HvacDrawerPlugin::forget_question(const Asker *asker) {
   if (asker_ == asker) asker_ = nullptr;
 }
 
-void HvacDrawerPlugin::tell_tap(const char *entity, const char *rev, int index, bool sent) {
+void HvacDrawerPlugin::tell_tap(const char *entity, const char *rev, int index, bool sent, double value) {
   ++sent_tap_.number;
   sent_tap_.entity = entity;
   sent_tap_.rev = rev;
   sent_tap_.index = index;
   sent_tap_.sent = sent;
+  sent_tap_.value = value;
 }
 
 void HvacDrawerPlugin::add_display() {

@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 
@@ -517,18 +518,88 @@ inline bool drawing_gone(const char *wait, const char *state, const char *rev, c
   return !rev || std::strcmp(rev, own_rev) != 0;
 }
 
-// Whether a value or a position bar lies on a tap area.
-inline bool lies_on(const Slot &s, const Tap &t) {
-  if (s.kind != 'V' && s.kind != 'P') return false;
-  return s.x < t.x + t.w && s.x + (s.w > 0 ? s.w : 1) > t.x && s.y >= t.y && s.y < t.y + t.h;
+// Whether an element shows the value of a tap area. The contract does not say which one does, so this goes by where the
+// card puts them (its displayCompile): a label's area is centred on its value; a symbol's area covers the symbol, and its
+// position bar is as wide as the symbol, at the nearest free place to 8 pixels under it, up to 120 pixels away.
+enum class Shows : uint8_t { NO, MAYBE, SURE };
+constexpr int TAP_LEAST = 48;        // the least side of a tap area
+constexpr int VALUE_LINE[] = {18, 22, 30};  // a value's height by its size
+constexpr int BAR_LEAST = 40, BAR_MOST = 72, BAR_UNDER = 8, BAR_REACH = 150, BAR_CLOSE = 24;
+
+inline bool value_of(const Doc &doc, const Tap &t, const Slot &s) {
+  if (s.kind != 'V') return false;
+  // Twice the distance of the two centres. An area at the picture's edge was pushed in, so there it only holds the value.
+  const int dx = std::abs(2 * s.x + s.w - 2 * t.x - t.w);
+  const int dy = std::abs(2 * s.y + VALUE_LINE[s.size < 3 ? s.size : 2] - 2 - 2 * t.y - t.h);
+  const bool side = t.x <= 0 || t.x + t.w >= doc.width, end = t.y <= 0 || t.y + t.h >= doc.height;
+  return dx <= (side ? t.w : 4) && dy <= (end ? t.h : 6);
+}
+
+// How far a bar is from its first place under a tap area, squared and times four.
+inline int bar_gap(const Tap &t, const Slot &s) {
+  const int dx = 2 * s.x + s.w - 2 * t.x - t.w, dy = 2 * (s.y - t.y - t.h - BAR_UNDER);
+  return dx * dx + dy * dy;
+}
+inline bool may_be_bar_of(const Tap &t, const Slot &s) {
+  if (s.kind != 'P' || bar_gap(t, s) > 4 * BAR_REACH * BAR_REACH) return false;
+  if (t.w <= TAP_LEAST) return s.w <= TAP_LEAST;
+  return std::abs(s.w - (t.w < BAR_MOST ? t.w : BAR_MOST)) <= 1;
+}
+
+inline Shows shows_tap(const Doc &doc, int tap, int slot) {
+  if (tap < 0 || tap >= doc.tap_count || slot < 0 || slot >= doc.slot_count) return Shows::NO;
+  const Tap &t = doc.taps[tap];
+  const Slot &s = doc.slots[slot];
+  if (value_of(doc, t, s)) return Shows::SURE;
+  if (!may_be_bar_of(t, s)) return Shows::NO;
+  Shows out = bar_gap(t, s) <= 4 * BAR_CLOSE * BAR_CLOSE ? Shows::SURE : Shows::MAYBE;
+  for (int i = 0; i < doc.slot_count; ++i) {
+    if (value_of(doc, t, doc.slots[i])) return Shows::NO;  // a label's area, with no bar
+    if (i != slot && may_be_bar_of(t, doc.slots[i])) out = Shows::MAYBE;
+  }
+  for (int i = 0; i < doc.tap_count; ++i)
+    if (i != tap && bar_gap(doc.taps[i], s) <= bar_gap(t, s)) out = Shows::MAYBE;
+  return out;
+}
+
+// Whether a text has `value` in it, as far as its decimals go ("21,5 °C", "22" for 21.5).
+inline bool reads(const char *text, double value) {
+  if (!std::isfinite(value)) return false;
+  for (const char *c = text; *c;) {
+    if (*c < '0' || *c > '9') {
+      ++c;
+      continue;
+    }
+    const bool minus = c > text && c[-1] == '-';
+    double n = 0, unit = 1;
+    for (; *c >= '0' && *c <= '9'; ++c) n = n * 10 + (*c - '0');
+    if ((*c == '.' || *c == ',') && c[1] >= '0' && c[1] <= '9')
+      for (++c; *c >= '0' && *c <= '9'; ++c) n += (*c - '0') * (unit /= 10);
+    if (std::fabs((minus ? -n : n) - value) <= unit / 2 + 1e-9 * (1 + std::fabs(value))) return true;
+  }
+  return false;
+}
+
+// Whether to say that no change was seen after a tap that got no answer. A value that was set is only missed where the
+// drawing surely shows it and it is not the one that shows, rounded, already. `value`: the number sent, NAN for none.
+inline bool misses_answer(const Doc &doc, int tap, double value) {
+  if (tap < 0 || tap >= doc.tap_count) return false;
+  if (!doc.taps[tap].is_number && !doc.taps[tap].is_select) return true;
+  bool sure = false;
+  for (int i = 0; i < doc.slot_count; ++i) {
+    if (shows_tap(doc, tap, i) != Shows::SURE) continue;
+    if (reads(doc.slots[i].text, value)) return false;
+    sure = true;
+  }
+  return sure;
 }
 
 // Whether the change from `a` to `b` can be the answer to a tap: a state, or a word (a pump's "On"). A measured number
-// changes by itself all the time, so a number answers only on the area that waits (`waiting`), when that set a value.
-inline bool answers_tap(const Slot &a, const Slot &b, const Tap *waiting = nullptr) {
+// changes by itself all the time, so a number answers only where the value that was set may show (`own`).
+inline bool answers_tap(const Slot &a, const Slot &b, bool own = false) {
   if (a.state != b.state) return true;
   if (!std::strcmp(a.text, b.text)) return false;
-  if (waiting && (waiting->is_number || waiting->is_select) && lies_on(b, *waiting)) return true;
+  if (own) return true;
   const char c = b.text[0] == '-' ? b.text[1] : b.text[0];
   return b.kind == 'A' || (b.kind == 'V' && (c < '0' || c > '9'));
 }
@@ -541,15 +612,16 @@ inline bool differs(const Slot &a, const Slot &b) {
 // Takes over what may change without a new `rev`: `doc` is the drawing that shows, `next` the same one with other
 // values. `touch(i)` runs before and after each element that differs, `fit(i)` in between, with its new values; past
 // `most` elements nothing is touched, and `all` says to draw everything again. `waiting`: the tap area that waits for its
-// answer, if any.
+// answer, -1 for none.
 struct Change {
   int slots = 0;
   bool all = false;
   bool answered = false;  // one of them can be the answer to a tap
 };
 template <typename Touch, typename Fit>
-Change take_values(Doc &doc, const Doc &next, int most, Touch &&touch, Fit &&fit, const Tap *waiting = nullptr) {
+Change take_values(Doc &doc, const Doc &next, int most, int waiting, Touch &&touch, Fit &&fit) {
   Change c;
+  const bool set = waiting >= 0 && waiting < doc.tap_count && (doc.taps[waiting].is_number || doc.taps[waiting].is_select);
   // The bells' lists are no element's: taken also when no element looks different.
   std::memcpy(doc.alarm_names_raw, next.alarm_names_raw, sizeof(doc.alarm_names_raw));
   std::memcpy(doc.alarm_active_raw, next.alarm_active_raw, sizeof(doc.alarm_active_raw));
@@ -559,7 +631,7 @@ Change take_values(Doc &doc, const Doc &next, int most, Touch &&touch, Fit &&fit
     Slot &s = doc.slots[i];
     const Slot &n = next.slots[i];
     if (!differs(s, n)) continue;
-    c.answered = c.answered || answers_tap(s, n, waiting);
+    c.answered = c.answered || answers_tap(s, n, set && shows_tap(doc, waiting, i) != Shows::NO);
     if (!c.all) touch(i);
     s = n;
     fit(i);
