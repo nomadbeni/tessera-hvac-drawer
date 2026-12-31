@@ -1148,6 +1148,23 @@ static void test_alarm_lists() {
   const auto many = load_bells(empty, true, an, a);
   CHECK(std::strlen(many->alarm_names()) == an && std::strlen(many->alarm_active()) == a && many->alarm_active()[a - 1] == 'a');
 
+  // Bells among other elements: each has the names of its own place among the bells, not among all elements.
+  Attributes mixed = make("2" + nn(200) + nn(200) + "V" + nn(9) + nn(9) + nn(50) + "0l0" + "A" + nn(10) + nn(20) + "M" + nn(40) +
+                              nn(40) + "V" + nn(9) + nn(50) + nn(50) + "0l0" + "A" + nn(10) + nn(80) + "P" + nn(60) + nn(90) + nn(40) +
+                              "A" + nn(10) + nn(120), 7, "21,5|2|" "|48|1|60|1", "-fr-f-f");
+  mixed.fmt = 3;
+  mixed.p = "00000001";
+  mixed.an = chunks("Kazán|Szivattyú|Puffer;Szűrő|Fagy;Füstgáz");
+  mixed.a = chunks("02|1|0");
+  const auto drawing = mixed.load_doc();
+  CHECK(drawing->issue == Issue::NONE);
+  const std::pair<const char *, int> wanted[] = {{"", 0}, {"Kazán\nPuffer", 2}, {"", 0}, {"", 0}, {"Fagy", 1}, {"", 0}, {"Füstgáz", 1}};
+  for (int i = 0; i < 7; ++i) {
+    char names[ALARM_LINES_BYTES];
+    const BellList of = bell_list(*drawing, i, names, sizeof(names));
+    CHECK(std::string(names) == wanted[i].first && of.count == wanted[i].second && (of.names > 0) == (of.count > 0));
+  }
+
   // Without the lists, and with a list that cannot be read: the count of that bell only.
   char out[ALARM_LINES_BYTES];
   const auto bare = load_bells({long_names(3), {}, long_names(5)}, false, an, a);
