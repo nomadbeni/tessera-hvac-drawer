@@ -20,3 +20,7 @@ A legújabb bejegyzés alul. Röviden: mi készült el, mi maradt nyitva, mit ke
 
 - Pontosítás a #41-hez: 12 hosszú, csupa nagybetűs név nemcsak fekve, hanem állva sem biztos, hogy elfér a három 3,5″-os táblán (`jc3248w535`, `waveshare35`, `wt32sc01plus`); ilyenkor ott is „…” zárja a listát.
 - A `docs/KIJELZOS-PROBA.md` `fmt` 3-as sorai a 2. szakaszból a 9. szakaszba kerültek: a korábbi bejegyzésekben említett 3.4–3.8 most 9.4–9.8. A 3. szakasz számozása nem változott.
+- Az értéket és opciót küldő ablak ugyanazt a visszajelzést használja, mint a megerősített kapcsolás (`tell_tap`, `ask`). Számérték csak a várakozó érintési területen fekvő elemnél számít válasznak; ha az új érték máshol vagy nem látszik a rajzon, 10 másodperc után „Nem látszik változás” jelenhet meg.
+- Az integráció hibakódja (`too_often`) nem jut el a pluginhoz: a Tessera app minden elutasításnál ugyanazt a mondatot adja. Ezért a plugin maga várja ki a 2 másodpercet (`HistoryPace`), és ismeretlen hibánál egyszer újra kér. Valóban hiányzó előzménynél a „nincs adat” így kb. 2 másodperccel később jelenik meg.
+- A PR #31 a 0.8.0 kiadása után olvadt be, ezért a pótolt CHANGELOG-bejegyzése is a kiadatlanok között van.
+- Nyitva: a trend-ablak új rajznál nyitva marad (a #37 csak a két küldő ablakról szól). Valódi kijelzőn nincs kipróbálva (`docs/KIJELZOS-PROBA.md` 8.5, 8.10, 8.11, 9.9).
