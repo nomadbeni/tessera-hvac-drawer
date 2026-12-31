@@ -519,6 +519,36 @@ inline bool answers_tap(const Slot &a, const Slot &b) {
   return b.kind == 'A' || (b.kind == 'V' && (c < '0' || c > '9'));
 }
 
+// Whether an element looks different with the values of `b`.
+inline bool differs(const Slot &a, const Slot &b) {
+  return a.state != b.state || std::strcmp(a.text, b.text) != 0;
+}
+
+// Takes over what may change without a new `rev`: `doc` is the drawing that shows, `next` the same one with other
+// values. `touch(i)` runs before and after each element that differs, `fit(i)` in between, with its new values; past
+// `most` elements nothing is touched, and `all` says to draw everything again.
+struct Change {
+  int slots = 0;
+  bool all = false;
+  bool answered = false;  // one of them can be the answer to a tap
+};
+template <typename Touch, typename Fit> Change take_values(Doc &doc, const Doc &next, int most, Touch &&touch, Fit &&fit) {
+  Change c;
+  for (int i = 0; i < doc.slot_count; ++i) c.slots += differs(doc.slots[i], next.slots[i]);
+  c.all = c.slots > most;
+  for (int i = 0; i < doc.slot_count && c.slots; ++i) {
+    Slot &s = doc.slots[i];
+    const Slot &n = next.slots[i];
+    if (!differs(s, n)) continue;
+    c.answered = c.answered || answers_tap(s, n);
+    if (!c.all) touch(i);
+    s = n;
+    fit(i);
+    if (!c.all) touch(i);
+  }
+  return c;
+}
+
 // ---- Where the picture is ----
 
 struct Rect {
@@ -572,6 +602,7 @@ struct Metrics {
 struct TextFit {
   int16_t width = 0;
   uint8_t font = 0;  // 0 to 2, at most the slot's size
+  uint8_t arrow = 0;  // V: the trend arrow behind the text with the gap before it, 0 without one
 };
 
 constexpr bool state_known(char s) {

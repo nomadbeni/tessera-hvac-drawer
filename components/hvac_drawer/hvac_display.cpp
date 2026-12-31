@@ -461,29 +461,13 @@ class PictureView : private HvacDrawerPlugin::Asker {
 
   // The same drawing with other values: only what differs is drawn again.
   void change_to(const Doc &next) {
-    int changed = 0;
-    for (int i = 0; i < doc_.slot_count; ++i) changed += differs(doc_.slots[i], next.slots[i]);
-    const bool all = changed > MOST_AREAS;
-    bool answered = false;
-    for (int i = 0; i < doc_.slot_count && changed; ++i) {
-      Slot &s = doc_.slots[i];
-      const Slot &n = next.slots[i];
-      if (!differs(s, n)) continue;
-      answered = answered || answers_tap(s, n);
-      if (!all) touch(rect(i));
-      s = n;
-      fit(i);
-      if (!all) touch(rect(i));
-    }
-    if (all) lv_obj_invalidate(layer_);
-    if (answered && pending_ >= 0) {
+    const Change change = take_values(doc_, next, MOST_AREAS, [this](int i) { touch(rect(i)); }, [this](int i) { fit(i); });
+    if (change.all) lv_obj_invalidate(layer_);
+    if (change.answered && pending_ >= 0) {
       mark_tap(-1);
       note_key_ = nullptr;
       write_strip();
     }
-  }
-  static bool differs(const Slot &a, const Slot &b) {
-    return a.state != b.state || std::strcmp(a.text, b.text) != 0;
   }
 
   // `quiet`: a picture of this drawing shows already, so nothing is said while the next one comes.
