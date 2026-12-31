@@ -31,6 +31,7 @@
     "tap_question": "Switch the part you tapped?",
     "tap_question_named": "{name}: switch it?",
     "alarm_list_title": "Active alarms",
+    "alarm_list_count": "Active alarms: {count}",
     "trend_loading": "Loading history...",
     "trend_no_data": "No history available.",
     "trend_1h": "1h",

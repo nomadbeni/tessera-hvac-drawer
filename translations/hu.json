@@ -31,6 +31,7 @@
     "tap_question": "Kapcsolod a megérintett elemet?",
     "tap_question_named": "{name}: kapcsolod?",
     "alarm_list_title": "Aktív riasztások",
+    "alarm_list_count": "{count} aktív riasztás",
     "trend_loading": "Előzmények betöltése...",
     "trend_no_data": "Nincs elérhető előzményadat.",
     "trend_1h": "1ó",

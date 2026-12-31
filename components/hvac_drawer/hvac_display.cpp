@@ -882,7 +882,7 @@ class AlarmListPopup : public tessera::Popup {
 
  private:
   HvacDrawerPlugin *plugin_;
-  char lines_[ALARM_RAW_BYTES] = {};
+  char lines_[ALARM_LINES_BYTES] = {};
   lv_obj_t *title_ = nullptr, *body_[2] = {};
 };
 
@@ -958,11 +958,11 @@ class TrendPopup : public tessera::Popup, public HvacDrawerPlugin::TrendListener
     JsonObjectConst res = msg["result"];
     const char *name = res["name"] | "";
     const char *unit = res["unit"] | "";
-    min_ = res["min"] | 0.0f;
-    max_ = res["max"] | 0.0f;
+    min_ = clean_number(res["min"] | 0.0);
+    max_ = clean_number(res["max"] | 0.0);
     if (name[0]) ui::set_text(title_, name);
-    char info[96];
-    snprintf(info, sizeof(info), "min %.1f %s  /  max %.1f %s", min_, unit, max_, unit);
+    char info[224];
+    format_extremes(min_, max_, unit, decimal_sign(res["decimal"] | ""), info, sizeof(info));
     ui::set_text(status_, info);
     JsonArrayConst pts = res["p"];
     count_ = 0;
@@ -989,7 +989,7 @@ class TrendPopup : public tessera::Popup, public HvacDrawerPlugin::TrendListener
     const int w = lv_area_get_width(&at) - 2 * pad;
     const int h = lv_area_get_height(&at) - 2 * pad;
     if (w <= 0 || h <= 0) return;
-    const float span = (self->max_ > self->min_) ? (self->max_ - self->min_) : 1.0f;
+    const double span = self->max_ > self->min_ ? self->max_ - self->min_ : 1.0;
     const bool flat = self->max_ <= self->min_;
     Pen pen{layer};
     const lv_color_t line_color = ui::color(theme::ACCENT);
@@ -999,7 +999,7 @@ class TrendPopup : public tessera::Popup, public HvacDrawerPlugin::TrendListener
     for (int i = 0; i < self->count_; ++i) {
       if (!self->has_[i]) continue;
       const int x = at.x1 + pad + (i * w) / (self->count_ - 1);
-      const float norm = flat ? 0.5f : (self->pts_[i] - self->min_) / span;
+      const double norm = flat ? 0.5 : (self->pts_[i] - self->min_) / span;
       const int y = at.y2 - pad - static_cast<int>(norm * h);
       if (have_prev) pen.line(prev_x, prev_y, x, y, stroke, line_color);
       prev_x = x;
@@ -1046,7 +1046,7 @@ class TrendPopup : public tessera::Popup, public HvacDrawerPlugin::TrendListener
   uint32_t req_id_ = 0;  // the request whose answer is awaited, 0 for none
   HistoryPace pace_;
   int count_ = 0;
-  float min_ = 0.0f, max_ = 0.0f;
+  double min_ = 0.0, max_ = 0.0;
   float pts_[60] = {};
   bool has_[60] = {};
   char entity_[ENTITY_BYTES] = {};
@@ -1242,10 +1242,10 @@ class NumberPopup : public tessera::Popup, public HvacDrawerPlugin::NumberListen
       ui::set_text(status_, plugin_->text("number_unavailable"));
       return;
     }
-    const double cur = res["current"].as<double>();
-    const double mn = res["min"].as<double>();
-    const double mx = res["max"].as<double>();
-    const double st = res["step"] | 1.0;
+    const double cur = clean_number(res["current"].as<double>());
+    const double mn = clean_number(res["min"].as<double>());
+    const double mx = clean_number(res["max"].as<double>());
+    const double st = clean_number(res["step"] | 1.0);
     if (!std::isfinite(cur) || !std::isfinite(mn) || !std::isfinite(mx) || !(mx > mn)) {
       ui::set_text(status_, plugin_->text("number_unavailable"));
       return;
@@ -1257,6 +1257,7 @@ class NumberPopup : public tessera::Popup, public HvacDrawerPlugin::NumberListen
     initial_ = value_;
     changed_ = false;
     copy_text(unit_, sizeof(unit_), res["unit"] | "");
+    sign_ = decimal_sign(res["decimal"] | "");
 
     show(status_, false);
     const int gap = ui::px(8);
@@ -1272,7 +1273,7 @@ class NumberPopup : public tessera::Popup, public HvacDrawerPlugin::NumberListen
     lv_obj_set_pos(range_label_, 0, top_y_ + val_h + ui::px(4));
     lv_obj_set_style_text_align(range_label_, LV_TEXT_ALIGN_CENTER, 0);
     char range_txt[128];
-    format_number_range(min_, max_, step_, unit_, range_txt, sizeof(range_txt));
+    format_number_range(min_, max_, step_, unit_, range_txt, sizeof(range_txt), sign_);
     ui::set_text(range_label_, range_txt);
 
     const int keys_top = top_y_ + val_h + range_h + ui::px(14);
@@ -1343,7 +1344,7 @@ class NumberPopup : public tessera::Popup, public HvacDrawerPlugin::NumberListen
   void paint_value() {
     if (!value_label_) return;
     char buf[64];
-    format_number(value_, step_, unit_, buf, sizeof(buf));
+    format_number(value_, step_, unit_, buf, sizeof(buf), sign_);
     ui::set_text(value_label_, buf);
   }
   HvacDrawerPlugin *plugin_;
@@ -1356,6 +1357,7 @@ class NumberPopup : public tessera::Popup, public HvacDrawerPlugin::NumberListen
   char rev_[9] = {};
   char name_[NAME_BYTES] = {};
   char unit_[20] = {};
+  char sign_ = '.';  // the decimal sign
   lv_obj_t *parent_ = nullptr, *title_ = nullptr, *status_ = nullptr;
   lv_obj_t *value_label_ = nullptr, *range_label_ = nullptr;
   PopupKey minus_key_, plus_key_, cancel_key_, save_key_;
@@ -1385,21 +1387,19 @@ bool PictureView::tap(int x, int y) {
       plugin_->end_question(question);
     return true;
   }
-  // Check A bells for active alarm list (fmt 3).
-  int bell_ord = 0;
+  // A bell with alarms lists their names, or says how many there are when it has no name to show.
   for (int i = 0; i < doc_.slot_count; ++i) {
     if (doc_.slots[i].kind != 'A') continue;
     const Rect r = rect(i);
-    if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) {
-      char lines[ALARM_RAW_BYTES] = {};
-      if (active_alarm_list(doc_, bell_ord, lines, sizeof(lines)) > 0) {
-        HvacDrawerPlugin *plugin = plugin_;
-        const std::string text = lines;
-        tessera::show_popup(plugin_, [plugin, text]() { return new AlarmListPopup(plugin, text.c_str()); });
-        return true;
-      }
-    }
-    ++bell_ord;
+    if (x < r.x || x >= r.x + r.w || y < r.y || y >= r.y + r.h) continue;
+    char lines[ALARM_LINES_BYTES];
+    const BellList list = bell_list(doc_, i, lines, sizeof(lines));
+    if (!list.names && !list.count) continue;
+    HvacDrawerPlugin *plugin = plugin_;
+    const std::string text =
+        list.names ? std::string(lines) : tessera::fill(plugin_->text("alarm_list_count"), "count", std::to_string(list.count));
+    tessera::show_popup(plugin_, [plugin, text]() { return new AlarmListPopup(plugin, text.c_str()); });
+    return true;
   }
   // Check V values with trend:1 (fmt 3) for trend popup.
   for (int i = 0; i < doc_.slot_count; ++i) {
