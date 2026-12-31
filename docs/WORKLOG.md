@@ -23,3 +23,11 @@ A legújabb bejegyzés alul. Röviden: mi készült el, mi maradt nyitva, mit ke
 - Az értéket és opciót küldő ablak a megerősített kapcsolás visszajelzését használja. A szerződés nem mondja meg, melyik elem mutatja a beállított értéket, ezért a plugin a kártya elrendezéséből következtet (`shows_tap`): felirat az érintési terület közepén, állássáv a terület közelében. „Nem látszik változás” csak biztos találatnál jelenik meg. Ha a kártya elrendezése változik: `node tools/gen_card_layouts.mjs <kártya klón>`.
 - Az integráció `too_often` hibakódja a Tessera appon át nem jut el a pluginhoz, ezért a plugin maga várja ki a 2 másodpercet (`HistoryPace`), és ismeretlen hibánál egyszer újra kér. Valóban hiányzó előzménynél a „nincs adat” így kb. 2 másodperccel később jelenik meg.
 - Nyitva: a trend-ablak új rajznál nyitva marad (a #37 csak a két küldő ablakról szól); azonos kezdetű, a rajzon levágott opcióneveknél a „Nem látszik változás” téves lehet. Valódi kijelzőn nincs kipróbálva (`docs/KIJELZOS-PROBA.md` 8.5, 8.10–8.12, 9.9).
+
+## 2026-12-31 – Claude (Anthropic) – riasztáslisták, számok az ablakokban, közös szerződés (#36, #40)
+
+- A `docs/DISPLAY.md` a három tárolóban közös, végleges szöveg; a `fmt` 3 marad. A `decimal` mező elhagyható, ezért régi integrációval is működik minden, ponttal.
+- Az `an` és az `a` egyetlen 2068 bájtos pufferben áll (`alarm_lists`), mert egyszerre nem lehet mindkettő a leghosszabb. A képes csempe becslése 9526 B, a manifest 12800 B (a tartalék a korábbival közel azonos).
+- Az ArduinoJson a legfeljebb 7 jegyű törtet `float`-ként tárolja, ezért a válaszok számait `clean_number` állítja vissza. Új számmezőt is ezen át kell olvasni. 7 értékes jegynél az utolsó jegy eltérhet.
+- Az integráció oldala külön PR: a `decimal` küldése, a kis értékek kerekítése (`0,042`) és a 48 bájtnál hosszabb opciók kihagyása (#34). Addig a kis értékek innen egy tizedesre kerekítve érkeznek.
+- Valódi kijelzőn nincs kipróbálva (`docs/KIJELZOS-PROBA.md` 5.3, 8.13, 9.10, 9.11).
