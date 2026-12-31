@@ -27,8 +27,8 @@ static constexpr int MAX_PIECES = 64;      // more than 2600 bytes of data can h
 static constexpr int TEXT_BYTES = 16;      // 12 bytes of the contract, room for a longer one, and the NUL
 static constexpr int NAME_BYTES = 28;      // 24 UTF-8 bytes of the contract and the NUL
 static constexpr int MAX_ALARM_NAMES = 12;
-static constexpr size_t ALARM_RAW_BYTES = 512;
-static constexpr size_t ALARM_ACTIVE_BYTES = 64;
+static constexpr size_t ALARM_LISTS_BYTES = 2068;  // `an` (at most 1979) and `a` (at most 791), at most 2065 together
+static constexpr size_t ALARM_LINES_BYTES = MAX_ALARM_NAMES * NAME_BYTES;  // one bell's names, a line each
 // "2" and the size, the longest record of a slot (V, 10) and of a tap (T, 10) each, and the NUL.
 static constexpr size_t D_BYTES = 5 + MAX_SLOTS * 10 + MAX_TAPS * 10 + 1;
 static constexpr size_t V_BYTES = 2600;    // all of a tile's data is at most this
@@ -112,8 +112,10 @@ struct Doc {
   char rev[9] = {};
   char pic[9] = {};             // the picture's version: its own in fmt >= 2 (a new one for every state colour), else `rev`
   char alt[ENTITY_BYTES] = {};  // the light picture's entity, "" for none
-  char alarm_names_raw[ALARM_RAW_BYTES] = {};
-  char alarm_active_raw[ALARM_ACTIVE_BYTES] = {};
+  char alarm_lists[ALARM_LISTS_BYTES] = {};  // `an`, NUL, `a`, NUL: one buffer, as both cannot be at their longest
+  uint16_t alarm_active_at = 0;              // where `a` starts
+  const char *alarm_names() const { return alarm_lists; }
+  const char *alarm_active() const { return alarm_lists + alarm_active_at; }
   Slot slots[MAX_SLOTS];
   Tap taps[MAX_TAPS];
 };
@@ -379,8 +381,8 @@ inline Issue load(const Input &in, char *scratch, size_t scratch_size, Doc &doc)
   if (i != Issue::NONE) return no(i == Issue::TOO_LONG ? Issue::COUNT : i);
   if (!split_states(scratch, in.n, doc.slots)) return no(Issue::COUNT);
   // Optional fmt 3 attributes: t (trend marks), tn (tap names), an/a (alarm names & active indices).
-  doc.alarm_names_raw[0] = '\0';
-  doc.alarm_active_raw[0] = '\0';
+  doc.alarm_lists[0] = '\0';
+  doc.alarm_active_at = 0;
   if (in.fmt >= 3) {
     if (in.t && in.t_count > 0) {
       if (join(in.t, in.t_count, scratch, scratch_size < S_BYTES ? scratch_size : S_BYTES) == Issue::NONE &&
@@ -401,15 +403,16 @@ inline Issue load(const Input &in, char *scratch, size_t scratch_size, Doc &doc)
         }
       }
     }
-    if (in.an && in.an_count > 0) {
-      if (join(in.an, in.an_count, doc.alarm_names_raw, sizeof(doc.alarm_names_raw)) != Issue::NONE) {
-        doc.alarm_names_raw[0] = '\0';
-      }
-    }
-    if (in.a && in.a_count > 0) {
-      if (join(in.a, in.a_count, doc.alarm_active_raw, sizeof(doc.alarm_active_raw)) != Issue::NONE) {
-        doc.alarm_active_raw[0] = '\0';
-      }
+    // A list that cannot be read is an empty one: the bells still show how many alarms there are.
+    auto keep = [&doc](const char *const *pieces, int count, size_t at) {
+      char *out = doc.alarm_lists + at;
+      if (!pieces || count <= 0 || join(pieces, count, out, ALARM_LISTS_BYTES - at) != Issue::NONE) out[0] = '\0';
+      return at + std::strlen(out) + 1;
+    };
+    const size_t names = keep(in.an, in.an_count, 0);
+    if (names < ALARM_LISTS_BYTES) {
+      doc.alarm_active_at = static_cast<uint16_t>(names);
+      keep(in.a, in.a_count, names);
     }
   }
   return doc.issue = Issue::NONE;
@@ -419,9 +422,9 @@ inline Issue load(const Input &in, char *scratch, size_t scratch_size, Doc &doc)
 // Returns the number of active names written.
 inline int active_alarm_list(const Doc &doc, int bell_ord, char *out, size_t size) {
   if (size) out[0] = '\0';
-  if (bell_ord < 0 || !doc.alarm_names_raw[0] || !doc.alarm_active_raw[0] || !size) return 0;
-  // Find the bell_ord-th ';'-separated group in alarm_names_raw.
-  const char *ng = doc.alarm_names_raw;
+  if (bell_ord < 0 || !doc.alarm_names()[0] || !doc.alarm_active()[0] || !size) return 0;
+  // Find the bell_ord-th ';'-separated group in `an`.
+  const char *ng = doc.alarm_names();
   for (int b = 0; b < bell_ord; ++b) {
     ng = std::strchr(ng, ';');
     if (!ng) return 0;
@@ -429,8 +432,8 @@ inline int active_alarm_list(const Doc &doc, int bell_ord, char *out, size_t siz
   }
   const char *ng_end = std::strchr(ng, ';');
   if (!ng_end) ng_end = ng + std::strlen(ng);
-  // Find the bell_ord-th '|'-separated group in alarm_active_raw.
-  const char *ag = doc.alarm_active_raw;
+  // Find the bell_ord-th '|'-separated group in `a`.
+  const char *ag = doc.alarm_active();
   for (int b = 0; b < bell_ord; ++b) {
     ag = std::strchr(ag, '|');
     if (!ag) return 0;
@@ -468,6 +471,23 @@ inline int active_alarm_list(const Doc &doc, int bell_ord, char *out, size_t siz
     ++written;
   }
   return written;
+}
+
+// What a tapped bell opens a popup with: its names, else how many alarms it has (`count`), else nothing.
+struct BellList {
+  int names = 0, count = 0;
+};
+inline int whole(const char *text, int most);
+inline BellList bell_list(const Doc &doc, int slot, char *out, size_t size) {
+  BellList list;
+  if (size) out[0] = '\0';
+  if (slot < 0 || slot >= doc.slot_count || doc.slots[slot].kind != 'A') return list;
+  int bell = 0;
+  for (int i = 0; i < slot; ++i) bell += doc.slots[i].kind == 'A';
+  list.names = active_alarm_list(doc, bell, out, size);
+  const int count = whole(doc.slots[slot].text, 999999);
+  list.count = count > 0 ? count : 0;
+  return list;
 }
 
 // Whether two descriptions have the same parts in the same places. The integration raises `rev` with every change of
@@ -623,8 +643,8 @@ Change take_values(Doc &doc, const Doc &next, int most, int waiting, Touch &&tou
   Change c;
   const bool set = waiting >= 0 && waiting < doc.tap_count && (doc.taps[waiting].is_number || doc.taps[waiting].is_select);
   // The bells' lists are no element's: taken also when no element looks different.
-  std::memcpy(doc.alarm_names_raw, next.alarm_names_raw, sizeof(doc.alarm_names_raw));
-  std::memcpy(doc.alarm_active_raw, next.alarm_active_raw, sizeof(doc.alarm_active_raw));
+  std::memcpy(doc.alarm_lists, next.alarm_lists, sizeof(doc.alarm_lists));
+  doc.alarm_active_at = next.alarm_active_at;
   for (int i = 0; i < doc.slot_count; ++i) c.slots += differs(doc.slots[i], next.slots[i]);
   c.all = c.slots > most;
   for (int i = 0; i < doc.slot_count && c.slots; ++i) {
@@ -1096,6 +1116,22 @@ struct HistoryPace {
 
 // ---- Number setpoint stepping and formatting (#57) ----
 
+// A number of an answer as it was written. ArduinoJson keeps a fraction of up to 7 digits as a float, so 21.3 comes as
+// 21.300001144 and 0.1 as 0.10000000149; this is the shortest decimal that near. A double of its own stays as it is.
+inline double clean_number(double v) {
+  if (!std::isfinite(v) || std::fabs(v) > 3e38 || v == std::floor(v) || static_cast<double>(static_cast<float>(v)) != v) return v;
+  for (int digits = 1; digits <= 7; ++digits) {
+    char text[32];
+    std::snprintf(text, sizeof(text), "%.*g", digits, v);
+    const double near = std::strtod(text, nullptr);
+    if (std::fabs(near - v) <= 1.7e-7 * std::fabs(v)) return near;
+  }
+  return v;
+}
+
+// The decimal sign of an answer's `decimal`: a comma, or a point for anything else and for none.
+inline char decimal_sign(const char *decimal) { return decimal && !std::strcmp(decimal, ",") ? ',' : '.'; }
+
 // Decimal places needed to represent `step` cleanly (0..MAX_NUMBER_DECIMALS).
 static constexpr int MAX_NUMBER_DECIMALS = 9;
 
@@ -1175,20 +1211,21 @@ inline double step_number(double current, int dir, double min_v, double max_v, d
   return v;
 }
 
-inline void format_number(double val, double step, const char *unit, char *out, size_t out_sz) {
+// `val` with `dec` decimals and its unit, cut at a character's end. Only the number takes the decimal sign.
+inline void write_number(double val, int dec, const char *unit, char sign, char *out, size_t out_sz) {
   if (!out || !out_sz) return;
   if (!std::isfinite(val)) {
     out[0] = '\0';
     return;
   }
   if (val == 0.0) val = 0.0;  // avoid "-0"
-  const int dec = format_decimals(val, step);
   const int n = std::fabs(val) >= 1e18 ? std::snprintf(out, out_sz, "%.6g", val)
                                        : std::snprintf(out, out_sz, "%.*f", dec, val);
   if (n < 0) {
     out[0] = '\0';
     return;
   }
+  if (char *point = std::strchr(out, '.')) *point = sign;
   const size_t num_len = static_cast<size_t>(n);
   if (num_len >= out_sz || !unit || !unit[0]) return;
   const size_t rem = out_sz - num_len;
@@ -1198,16 +1235,33 @@ inline void format_number(double val, double step, const char *unit, char *out, 
   if (out[num_len + 1] == '\0') out[num_len] = '\0';
 }
 
+inline void format_number(double val, double step, const char *unit, char *out, size_t out_sz, char sign = '.') {
+  write_number(val, format_decimals(val, step), unit, sign, out, out_sz);
+}
+
+// The least and the greatest value of a trend, both with the fewest decimals (0 to 6) that show them as they came.
+inline void format_extremes(double min_v, double max_v, const char *unit, char sign, char *out, size_t out_sz) {
+  if (!out || !out_sz) return;
+  const int a = format_decimals(min_v, 1.0), b = format_decimals(max_v, 1.0);
+  const int most = a > b ? a : b, dec = most < 6 ? most : 6;
+  char lo[96], hi[96], text[224];
+  write_number(min_v, dec, unit, sign, lo, sizeof(lo));
+  write_number(max_v, dec, unit, sign, hi, sizeof(hi));
+  std::snprintf(text, sizeof(text), "min %s  /  max %s", lo, hi);
+  copy_text(out, out_sz, text);
+}
+
 // Formats `min_v .. max_v [unit]` into `out` with UTF-8-safe truncation.
-inline void format_number_range(double min_v, double max_v, double step, const char *unit, char *out, size_t out_sz) {
+inline void format_number_range(double min_v, double max_v, double step, const char *unit, char *out, size_t out_sz,
+                                char sign = '.') {
   if (!out || !out_sz) return;
   if (!std::isfinite(min_v) || !std::isfinite(max_v)) {
     out[0] = '\0';
     return;
   }
   char lo[48], hi[64];
-  format_number(min_v, step, "", lo, sizeof(lo));
-  format_number(max_v, step, unit, hi, sizeof(hi));
+  format_number(min_v, step, "", lo, sizeof(lo), sign);
+  format_number(max_v, step, unit, hi, sizeof(hi), sign);
   const int n = std::snprintf(out, out_sz, "%s .. ", lo);
   if (n < 0) {
     out[0] = '\0';

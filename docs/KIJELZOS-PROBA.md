@@ -60,7 +60,7 @@ A Tessera a kapcsolat elvesztéséről nem szól a pluginnak, ezért a plugin ez
 |---|---|---|---|
 | 5.1 | Indítás után, a képes csempével kint, olvasd ki a szabad belső és PSRAM memóriát (ESPHome `debug` komponens, vagy a Tessera saját kiírása). | Mért érték: | |
 | 5.2 | Lapozz oda-vissza 20-szor a csempe oldala és egy másik oldal között, nyisd meg és zárd be 20-szor a teljes képernyős nézetet. | A szabad memória nem fogy folyamatosan (legfeljebb néhány száz bájt eltérés). | |
-| 5.3 | 120 élő elemes, 40 érintési területes rajz (a legnagyobb megengedett). | Kirajzol, nincs újraindulás. A manifest becslése 11264 B; írd fel a tényleges csúcsot. | |
+| 5.3 | 120 élő elemes, 40 érintési területes rajz (a legnagyobb megengedett). | Kirajzol, nincs újraindulás. A manifest becslése 12800 B; írd fel a tényleges csúcsot. | |
 | 5.4 | A veremcsúcs (a Tessera feladatának legkisebb szabad verme, `uxTaskGetStackHighWaterMark`) a fenti próbák után. A régi sémacsempe harangjánál 13 vagy több egyidejű riasztással is. | Mért érték, és hogy maradt-e tartalék: | |
 
 ## 6. A 0.6.1 javításai
@@ -96,6 +96,7 @@ A Tessera a kapcsolat elvesztéséről nem szól a pluginnak, ezért a plugin ez
 | 8.10 | Koppints a `+` gombra tízszer, kb. 0,3 másodpercenként (pl. 21,5-ről 0,5-ös lépéssel), majd ugyanígy a `−` gombra. | Mind a tíz lépés megérkezik (26,5, majd újra 21,5). A **Mégse** és a **Beállítás** gyors dupla koppintásra is csak egyszer hat. | |
 | 8.11 | Állíts be új értéket, majd egy másik próbán válassz új opciót. Ugyanez kapcsolat nélkül is. | Az ablak alatt az érintett terület keretben van, küldés után alul „Elküldve, várakozás a változásra...” látszik, és az új érték megjelenésekor eltűnik. Kapcsolat nélkül: „Nem ment el: nincs kapcsolat a Home Assistanttal.” | |
 | 8.12 | Állíts `number` entitással vezérelt szelepet 40%-ról 60%-ra, majd olyan elemet, amelynek az értéke nem látszik a rajzon, és várj 15 másodpercet. | A szelep alatti sáv elmozdulásakor az „Elküldve…” sor eltűnik. A másik elemnél 10 másodperc után tűnik el, „Nem látszik változás” egyiknél sem jelenik meg. | |
+| 8.13 | 0,1-es lépésközű `number` entitást (pl. 21,3) állíts egy lépéssel feljebb, és nézd meg az értékét a Home Assistantban. | Az ablakban `21,3`, majd `21,4` látszik (a tartomány is egy tizedessel), a Home Assistantban pontosan 21,4 lesz. | |
 
 ## 9. Az `fmt` 3 funkciói és ablakai
 
@@ -110,6 +111,8 @@ A Tessera a kapcsolat elvesztéséről nem szól a pluginnak, ezért a plugin ez
 | 9.7 | Kelts 12 egyidejű riasztást egy harangon, és koppints rá. 3,5″-os, 480×320-as kijelzőn fekvő helyzetben is. | Mind a 12 név teljes sorral látszik; a szöveg nem ér a bezáró gomb alá. A 480×320-as, 165 dpi-s kijelzőn a nevek két hasábban állnak. Csupa nagybetűs, 24 bájtos nevekből ott csak 10 fér ki, ezt „…” jelzi. | |
 | 9.8 | Nyisd meg az opcióválasztót és az értékállítót, közben figyeld a naplót, majd nyomj le és tarts nyomva egy gombot. | Nincs `ui::takes_taps outside a call…` sor. A lenyomott gomb kiemelődik, koppintásra egyszer küld. | |
 | 9.9 | Nyisd meg a trend-ablakot, és 2 másodpercen belül válts az „1ó”, majd a „7n” gombra. Zárd be, és azonnal nyisd meg újra. | Legfeljebb kb. 2,5 másodperc „Előzmények betöltése...” után az utoljára választott időtáv görbéje látszik, „Nincs elérhető előzményadat.” nem villan fel. A korábbi görbe addig kint marad. | |
+| 9.10 | Küldj két harangot, egyenként 12 hosszú (24 bájtos) névvel, kelts mindkettőn riasztást, és koppints rájuk. Aztán olyan harangra koppints, amelynek nincs kiírható neve. | Mindkét ablak a saját neveit sorolja fel. Név nélkül az ablak a riasztások számát írja („3 aktív riasztás”). Riasztás nélkül nem nyílik ablak. | |
+| 9.11 | Vesszős rajzon nyisd meg egy kis értékű (pl. 0,042–0,049) és egy hőmérséklet-érték trend-ablakát. A friss integrációval és a régivel is. | A szélsőértékek annyi tizedessel látszanak, amennyi kell, vesszővel; a régi integrációval ponttal, legfeljebb egy tizedessel. | |
 
 ## Összegzés
 

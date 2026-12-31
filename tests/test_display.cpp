@@ -534,7 +534,7 @@ static void test_live_changes() {
     return take_values(doc, next, MOST_AREAS, -1, [&](int i) { touched.push_back(i); }, [&](int i) { fitted.push_back(i); });
   };
   auto names = [](const Doc &doc, int bell) {
-    char out[ALARM_RAW_BYTES];
+    char out[ALARM_LINES_BYTES];
     const int n = active_alarm_list(doc, bell, out, sizeof(out));
     return std::to_string(n) + ":" + out;
   };
@@ -561,7 +561,7 @@ static void test_live_changes() {
   CHECK(names(*doc, 0) == "0:");
   doc = live("48,6|1|0", "-f-", "=..", "0|");
   auto bare = live("48,6|1|0", "-f-", "=..", "1|");
-  bare->alarm_names_raw[0] = '\0';
+  bare->alarm_lists[0] = '\0';
   take(*doc, *bare);
   CHECK(names(*doc, 0) == "0:");
   // The names can come later too.
@@ -888,7 +888,21 @@ static void test_popup_code() {
   code_has("const bool missed = misses_answer(doc_, pending_, pending_value_);");
   code_has("if (missed) note(");
   code_has("sent(last.index, last.sent, last.value);");
+  code_has("  sent_tap_.value = value;\n");
+  code_has("    pending_value_ = value;\n");
   has("NumberPopup", "send_number(entity_, rev_, index_, value_), value_);");
+  // Issue #36: a tapped bell takes its text from bell_list, and has one with a count alone too.
+  code_has("const BellList list = bell_list(doc_, i, lines, sizeof(lines));");
+  code_has("if (!list.names && !list.count) continue;");
+  code_has("tessera::fill(plugin_->text(\"alarm_list_count\"), \"count\", std::to_string(list.count))");
+  // Issue #40: every number of an answer is cleaned, and every one shown takes the answer's decimal sign.
+  for (const char *field : {"current", "min", "max"}) has("NumberPopup", "clean_number(res[\"" + std::string(field) + "\"].as<double>())");
+  has("NumberPopup", "clean_number(res[\"step\"] | 1.0)");
+  has("NumberPopup", "sign_ = decimal_sign(res[\"decimal\"] | \"\");");
+  has("NumberPopup", "range_txt, sizeof(range_txt), sign_);");
+  has("NumberPopup", "format_number(value_, step_, unit_, buf, sizeof(buf), sign_);");
+  for (const char *field : {"min", "max"}) has("TrendPopup", "clean_number(res[\"" + std::string(field) + "\"] | 0.0)");
+  has("TrendPopup", "format_extremes(min_, max_, unit, decimal_sign(res[\"decimal\"] | \"\"), info, sizeof(info));");
   // Issue #38: a request goes out in its turn only, and a refusal is not "no data" before the next try.
   has("TrendPopup", "void on_interval(uint32_t) override { ask_in_turn(); }");
   has("TrendPopup", "if (!pace_.due(now)) return;");
@@ -1072,6 +1086,152 @@ static void test_history_pace() {
   CHECK(pace.refused(nullptr) && !pace.refused(nullptr));
 }
 
+// Issue #36: every list of names that fits the contract's 2400 bytes is kept (docs/DISPLAY.md 5), and a bell without
+// names still tells how many alarms it has.
+static void test_alarm_lists() {
+  using Bells = std::vector<std::vector<std::string>>;
+  auto digit = [](size_t i) { return static_cast<char>(i < 10 ? '0' + i : 'a' + i - 10); };
+  auto load_bells = [&](const Bells &bells, bool names, size_t &an_size, size_t &a_size) {
+    std::string d = "2" + nn(200) + nn(200), v, s, an, a;
+    for (size_t b = 0; b < bells.size(); ++b) {
+      d += "A" + nn(10) + nn(20);
+      s += 'f';
+      if (b) v += '|', an += ';', a += '|';
+      v += std::to_string(bells[b].size());
+      for (size_t i = 0; i < bells[b].size(); ++i) an += (i ? "|" : "") + bells[b][i], a += digit(i);
+    }
+    Attributes out = make(d, int(bells.size()), v, s);
+    out.fmt = 3;
+    out.p = "00000001";
+    if (names) out.an = chunks(an), out.a = chunks(a);
+    an_size = an.size();
+    a_size = a.size();
+    return out.load_doc();
+  };
+  auto long_names = [&](size_t count) {
+    std::vector<std::string> out;
+    for (size_t i = 0; i < count; ++i) out.push_back(digit(i) + std::string(23, 'x'));
+    return out;
+  };
+  size_t an = 0, a = 0;
+  // Every bell lists all its names, also after the lists came as new values of the same drawing.
+  auto all_listed = [&](const Bells &bells) {
+    const auto doc = load_bells(bells, true, an, a);
+    CHECK(doc->issue == Issue::NONE);
+    auto shown = load_bells(bells, false, an, a);
+    auto nothing = [](int) {};
+    take_values(*shown, *doc, MOST_AREAS, -1, nothing, nothing);
+    for (const Doc *one : {doc.get(), shown.get()})
+      for (size_t b = 0; b < bells.size(); ++b) {
+        std::string want;
+        int names = 0;
+        for (const auto &name : bells[b])
+          if (!name.empty()) want += (names++ ? "\n" : "") + name;
+        char out[ALARM_LINES_BYTES];
+        const BellList list = bell_list(*one, int(b), out, sizeof(out));
+        CHECK(list.names == names && list.count == int(bells[b].size()) && want == out);
+      }
+  };
+  all_listed({long_names(12), long_names(12)});
+  CHECK(an == 599 && a == 25);
+  // The longest names the frame holds: 80 in 7 bells, the last one shorter.
+  Bells most(6, long_names(12));
+  most.push_back(long_names(7));
+  most.back().push_back("Fagy");
+  all_listed(most);
+  CHECK(an == 1979 && a == 86);
+  // The longest list of active ones: 61 bells, whose names are all empty, so each shows its count.
+  Bells empty(60, std::vector<std::string>(12));
+  empty.push_back(std::vector<std::string>(11));
+  all_listed(empty);
+  CHECK(an == 730 && a == 791);
+  const auto many = load_bells(empty, true, an, a);
+  CHECK(std::strlen(many->alarm_names()) == an && std::strlen(many->alarm_active()) == a && many->alarm_active()[a - 1] == 'a');
+
+  // Without the lists, and with a list that cannot be read: the count of that bell only.
+  char out[ALARM_LINES_BYTES];
+  const auto bare = load_bells({long_names(3), {}, long_names(5)}, false, an, a);
+  BellList list = bell_list(*bare, 0, out, sizeof(out));
+  CHECK(list.names == 0 && list.count == 3 && !out[0]);
+  list = bell_list(*bare, 1, out, sizeof(out));
+  CHECK(list.names == 0 && list.count == 0);
+  CHECK(bell_list(*bare, 2, out, sizeof(out)).count == 5);
+  CHECK(bell_list(*bare, -1, out, sizeof(out)).count == 0 && bell_list(*bare, 3, out, sizeof(out)).count == 0);
+  Attributes odd = make("2" + nn(200) + nn(200) + "V" + nn(9) + nn(9) + nn(50) + "0l0" + "A" + nn(10) + nn(20), 2, "14|14", "-f");
+  odd.fmt = 3;
+  odd.p = "00000001";
+  odd.an = {std::string(PIECE_BYTES + 1, 'x')};
+  odd.a = {"0"};
+  const auto broken = odd.load_doc();
+  CHECK(broken->issue == Issue::NONE && bell_list(*broken, 0, out, sizeof(out)).count == 0);
+  list = bell_list(*broken, 1, out, sizeof(out));
+  CHECK(list.names == 0 && list.count == 14);
+  // Lists beyond the contract are dropped, never written beside the buffer.
+  odd.an.assign(44, std::string(PIECE_BYTES, 'x'));
+  CHECK(odd.load_doc()->alarm_names()[0] == '\0');
+  odd.an.assign(43, std::string(PIECE_BYTES, 'x'));
+  odd.a.assign(5, std::string(PIECE_BYTES, '0'));
+  const auto full = odd.load_doc();
+  CHECK(std::strlen(full->alarm_names()) == 43 * PIECE_BYTES && full->alarm_active()[0] == '\0');
+}
+
+// Issue #40: the numbers of the trend and of the setpoint.
+static void test_answer_numbers() {
+  // What a firmware makes of a short fraction in JSON, and what the popup shows and sends of it.
+  CHECK(clean_number(21.300001144409180) == 21.3 && clean_number(0.10000000149011612) == 0.1);
+  int wrong = 0;
+  for (int decimals = 1, scale = 10; decimals <= 4; ++decimals, scale *= 10)
+    for (int i = -99999; i <= 99999; i += 7) {
+      const double want = static_cast<double>(i) / scale;
+      const float near = static_cast<float>(want);
+      // The nearest float and, as the reader's own arithmetic rounds too, the one on the other side of the number.
+      const float other = std::nextafter(near, near < want ? 1e9f : -1e9f);
+      for (float f : {near, other}) wrong += i && clean_number(f) != want;
+    }
+  CHECK(wrong == 0);
+  // Whole numbers, and doubles of their own, are left alone.
+  for (double v : {0.0, 5.0, -35.0, 16777217.0, 1e14, 21.3, 0.123456789, 21.30000114, 1e300, 1e-300}) CHECK(clean_number(v) == v);
+  CHECK(std::isnan(clean_number(NAN)) && std::isinf(clean_number(INFINITY)));
+  const double step = clean_number(0.1f), least = clean_number(5.0f), most = clean_number(35.0f);
+  char out[128];
+  double value = step_number(clean_number(21.300001144409180), 0, least, most, step);
+  format_number(value, step, "°C", out, sizeof(out));
+  CHECK(std::string(out) == "21.3 °C");
+  value = step_number(value, 1, least, most, step);
+  format_number(value, step, "°C", out, sizeof(out), ',');
+  CHECK(value == 21.4 && std::string(out) == "21,4 °C");
+  format_number_range(least, most, step, "°C", out, sizeof(out), ',');
+  CHECK(std::string(out) == "5,0 .. 35,0 °C");
+
+  // The decimal sign: only a comma is one, and the unit keeps its point.
+  CHECK(decimal_sign(",") == ',' && decimal_sign(".") == '.' && decimal_sign("") == '.' && decimal_sign(nullptr) == '.');
+  CHECK(decimal_sign(",,") == '.' && decimal_sign(";") == '.' && decimal_sign(", ") == '.');
+  format_number(20.0, 1.0, "l.p", out, sizeof(out), ',');
+  CHECK(std::string(out) == "20 l.p");
+  format_number(-0.5, 0.5, "l.p", out, sizeof(out), ',');
+  CHECK(std::string(out) == "-0,5 l.p");
+
+  // The trend's two ends, with the decimals they need.
+  auto ends = [&](double a, double b, const char *unit, char sign) {
+    format_extremes(clean_number(a), clean_number(b), unit, sign, out, sizeof(out));
+    return std::string(out);
+  };
+  CHECK(ends(0.042, 0.049, "m³/h", ',') == "min 0,042 m³/h  /  max 0,049 m³/h");
+  CHECK(ends(0.042f, 0.049f, "m³/h", '.') == "min 0.042 m³/h  /  max 0.049 m³/h");
+  CHECK(ends(42.1, 68.0, "°C", ',') == "min 42,1 °C  /  max 68,0 °C" && ends(42.1f, 68.0f, "°C", '.') == "min 42.1 °C  /  max 68.0 °C");
+  CHECK(ends(1.512f, 1.514f, "bar", ',') == "min 1,512 bar  /  max 1,514 bar" && ends(20, 60, "%", ',') == "min 20 %  /  max 60 %");
+  CHECK(ends(-3.25, 0, "", ',') == "min -3,25  /  max 0,00" && ends(0.0000001, 1, "", '.') == "min 0.000000  /  max 1.000000");
+  // A long unit is cut at a character's end.
+  std::string unit;
+  for (int i = 0; i < 24; ++i) unit += "³";
+  for (size_t size = 1; size <= sizeof(out); ++size) {
+    char cut[sizeof(out)];
+    format_extremes(1234567.123456, 7654321.654321, unit.c_str(), ',', cut, size);
+    const std::string text = cut;
+    CHECK(text.size() < size && (text.empty() || text.back() != '\xC2'));
+  }
+}
+
 static void test_files() {
   const std::string en = read_file("translations/en.json"), hu = read_file("translations/hu.json");
   const std::string manifest = read_file("tessera-plugin.yaml"), code = read_file("components/hvac_drawer/hvac_display.cpp");
@@ -1086,12 +1246,18 @@ static void test_files() {
     in_both(issue_key(Issue(i)));
     CHECK((std::string(issue_key(Issue(i))) == "pic_bad_data") == (issue_code(Issue(i))[0] != '\0'));
   }
-  // Every key the code names: the quoted words that start with pic_, tap_, select_, or number_.
+  // Every key the code names: the quoted words that start with one of these.
   int keys = 0;
-  for (const char *start : {"\"pic_", "\"tap_", "\"select_", "\"number_"})
+  for (const char *start : {"\"pic_", "\"tap_", "\"select_", "\"number_", "\"alarm_", "\"trend_"})
     for (size_t at = code.find(start); at != std::string::npos; at = code.find(start, at + 1), ++keys)
       in_both(code.substr(at + 1, code.find('"', at + 1) - at - 1));
   CHECK(keys > 8);
+  // Tessera's fill() puts the number where a language has "{count}".
+  for (const char *file : {"translations/en.json", "translations/hu.json"}) {
+    const std::string text = read_file(file);
+    const size_t from = text.find("\"alarm_list_count\""), to = text.find('\n', from);
+    CHECK(from != std::string::npos && text.substr(from, to - from).find("{count}") != std::string::npos);
+  }
 
   const size_t tile = manifest.find("- id: picture\n");
   CHECK(tile != std::string::npos);
@@ -1125,6 +1291,8 @@ int main() {
   test_popup_code();
   test_set_values();
   test_history_pace();
+  test_alarm_lists();
+  test_answer_numbers();
   test_docs();
   test_files();
   {
