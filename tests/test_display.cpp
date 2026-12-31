@@ -637,6 +637,36 @@ static void test_taps() {
   CHECK(!answers_tap(slot('V', 0, 0, 9, 'l', '-', "1"), slot('V', 0, 0, 9, 'l', '-', "-1")));
   CHECK(answers_tap(slot('V', 0, 0, 9, 'l', '-', "Ki"), slot('V', 0, 0, 9, 'l', '-', "Be")));
   CHECK(!answers_tap(slot('P', 0, 0, 9, 0, '-', "1"), slot('P', 0, 0, 9, 0, '-', "2")));
+  // Issue #37: a number that was set answers on its own area only, a switch still not by a number.
+  Tap set;
+  set.x = 100, set.y = 100, set.w = 60, set.h = 40;
+  auto number = [](int x, int y, const char *text) { return slot('V', x, y, 50, 'l', '-', text); };
+  CHECK(!answers_tap(number(105, 110, "21,5"), number(105, 110, "22,0"), &set));
+  for (bool select : {false, true}) {
+    set.is_select = select;
+    set.is_number = !select;
+    CHECK(answers_tap(number(105, 110, "21,5"), number(105, 110, "22,0"), &set));
+    CHECK(answers_tap(number(60, 100, "21,5"), number(60, 100, "22,0"), &set));
+    CHECK(!answers_tap(number(105, 110, "21,5"), number(105, 110, "21,5"), &set));
+    for (const auto &[x, y] : {std::pair<int, int>{50, 110}, {160, 110}, {105, 99}, {105, 140}})
+      CHECK(!answers_tap(number(x, y, "21,5"), number(x, y, "22,0"), &set));
+    CHECK(answers_tap(slot('M', 0, 0, 0, 0, 'x', ""), slot('M', 0, 0, 0, 0, 'r', ""), &set));
+  }
+  // The same through the update of the drawing.
+  Doc now, next;
+  now.slot_count = next.slot_count = 1;
+  now.slots[0] = number(105, 110, "21,5");
+  next.slots[0] = number(105, 110, "22,0");
+  Doc again = now;
+  auto nothing = [](int) {};
+  CHECK(!take_values(again, next, MOST_AREAS, nothing, nothing).answered);
+  CHECK(take_values(now, next, MOST_AREAS, nothing, nothing, &set).answered);
+
+  // Issue #37: a popup's drawing is gone with another `rev`, and when the entity has no drawing.
+  CHECK(!drawing_gone("", "2026-12-31T10:00:00", "0123abcd", "0123abcd") && !drawing_gone(nullptr, "unknown", "0123abcd", "0123abcd"));
+  CHECK(drawing_gone("", "2026-12-31T10:00:00", "0123abce", "0123abcd") && drawing_gone("", "x", "", "0123abcd"));
+  CHECK(drawing_gone("", "unavailable", "0123abcd", "0123abcd") && drawing_gone("", "x", nullptr, "0123abcd"));
+  CHECK(drawing_gone("loading", "x", "0123abcd", "0123abcd") && drawing_gone("", "", "0123abcd", "0123abcd"));
 }
 
 static void test_marks() {
@@ -852,6 +882,113 @@ static void test_popup_code() {
     }
   }
   CHECK(made >= 9);
+
+  auto has = [&](const char *name, const std::string &words) {
+    const bool found = body_of(display, name).find(words) != std::string::npos;
+    if (!found) std::printf("%s has no: %s\n", name, words.c_str());
+    CHECK(found);
+  };
+  // Issue #37: every popup of a tap area closes with its drawing, frees its question and tells what it sent.
+  for (const char *name : {"TapPopup", "SelectPopup", "NumberPopup"}) {
+    has(name, "void on_state(JsonObjectConst data) override { close_when_gone(plugin_, data, rev_); }");
+    has(name, "plugin_->end_question(");
+    has(name, "plugin_->tell_tap(entity_, rev_, index_, ");
+  }
+  // Issue #38: a request goes out in its turn only, and a refusal is not "no data" before the next try.
+  has("TrendPopup", "void on_interval(uint32_t) override { ask_in_turn(); }");
+  has("TrendPopup", "if (!pace_.due(now)) return;");
+  has("TrendPopup", "if (!pace_.refused(msg[\"error\"] | \"\")) no_data();");
+  has("TrendPopup", "pace_.sent(last.ms)");
+  // Issue #39: the two step keys take fast taps, the other two do not.
+  has("NumberPopup", "bool tap_repeats() override {");
+  has("NumberPopup", "return minus_key_.hit(at.x, at.y) || plus_key_.hit(at.x, at.y);");
+}
+
+// Issue #43: what the documents and texts say of the code.
+static void test_docs() {
+  const std::string list = read_file("docs/KIJELZOS-PROBA.md"), manifest = read_file("tessera-plugin.yaml");
+  // Every row of the checklist has a number of its own, and stands in the section of that number.
+  std::istringstream lines(list);
+  std::set<std::string> seen;
+  std::string line, section;
+  while (std::getline(lines, line)) {
+    if (line.rfind("## ", 0) == 0) section = line.substr(3, line.find('.') == std::string::npos ? 0 : line.find('.') - 3);
+    if (line.rfind("| ", 0) != 0 || line.size() < 3 || line[2] < '0' || line[2] > '9') continue;
+    const std::string id = line.substr(2, line.find(' ', 2) - 2);
+    const bool good = seen.insert(id).second && id.substr(0, id.find('.')) == section;
+    if (!good) std::printf("docs/KIJELZOS-PROBA.md: row %s in section %s\n", id.c_str(), section.c_str());
+    CHECK(good);
+  }
+  CHECK(seen.size() > 30);
+  // The picture tile's memory is the one the manifest has.
+  const size_t tile = manifest.find("id: picture"), at = manifest.find("memory: ", tile);
+  CHECK(tile != std::string::npos && at != std::string::npos);
+  const std::string memory = std::to_string(std::atoi(manifest.c_str() + at + 8));
+  CHECK(memory.size() > 3 && list.find("A manifest becslése " + memory + " B") != std::string::npos);
+  // An old scheme is exported again in the form the card makes now.
+  for (const char *file : {"translations/en.json", "translations/hu.json"}) {
+    const std::string text = read_file(file);
+    const size_t from = text.find("\"legacy_v1\""), to = text.find('\n', from);
+    CHECK(from != std::string::npos && text.substr(from, to - from).find("v3") != std::string::npos &&
+          text.substr(from, to - from).find("v2") == std::string::npos);
+  }
+  CHECK(read_file("components/hvac_drawer/hvac_display.h").find("`hvac-display` 1 to 3)") != std::string::npos && FMT == 3);
+}
+
+// Issue #38: an integration that answers a value's history once in 2 seconds, and a finger that changes the span.
+static void test_history_pace() {
+  struct Hub {
+    uint32_t last = 0;
+    bool any = false;
+    int refused = 0;
+    bool ask(uint32_t at) {
+      if (any && at - last < 2000) return ++refused, false;
+      any = true;
+      last = at;
+      return true;
+    }
+  };
+  const uint32_t start = 0xFFFFF000u;  // millis() runs over in the middle
+  // The popup opens with 24 hours; one or more other spans are chosen soon after. The last one is answered, none refused.
+  for (uint32_t delay : {0u, 100u, 300u, 1000u, 1900u, 2100u, 2300u, 5000u})
+    for (int spans : {1, 2, 5}) {
+      Hub hub;
+      HistoryPace pace;
+      int wanted = 0, answered = -1;
+      uint32_t answered_at = 0;
+      pace.want();
+      for (uint32_t t = 0; t <= 12000; t += 50) {
+        if (wanted < spans && t >= delay + 150u * wanted) {
+          ++wanted;
+          pace.want();
+        } else if (t % 250) {
+          continue;
+        }
+        if (!pace.due(start + t)) continue;
+        pace.sent(start + t);
+        if (hub.ask(start + t)) answered = wanted, answered_at = t;
+        else pace.refused("Home Assistant refused the command.");
+      }
+      CHECK(hub.refused == 0 && answered == spans && !pace.wanted);
+      CHECK(answered_at <= delay + 150u * spans + 2 * HistoryPace::GAP_MS + 500);
+    }
+  // Another screen asked first: refused once, in its turn it is answered.
+  Hub hub;
+  hub.ask(start - 500);
+  HistoryPace pace;
+  pace.want();
+  CHECK(pace.due(start));
+  pace.sent(start);
+  CHECK(!hub.ask(start) && pace.refused("Home Assistant refused the command.") && !pace.due(start + 2000));
+  CHECK(pace.due(start + HistoryPace::GAP_MS) && hub.ask(start + HistoryPace::GAP_MS));
+  // No history at all: one more try, then it is said. A refusal that says why is tried longer, but not for ever.
+  pace.want();
+  CHECK(pace.refused("Home Assistant refused the command.") && !pace.refused("Home Assistant refused the command."));
+  pace.want();
+  for (int i = 0; i < HistoryPace::TRIES; ++i) CHECK(pace.refused("too_often"));
+  CHECK(!pace.refused("too_often"));
+  pace.want();
+  CHECK(pace.refused(nullptr) && !pace.refused(nullptr));
 }
 
 static void test_files() {
@@ -905,6 +1042,8 @@ int main() {
   test_lag();
   test_popups();
   test_popup_code();
+  test_history_pace();
+  test_docs();
   test_files();
   {
     // fmt 3 without `p` (untinted picture) must be accepted and fall back to rev.

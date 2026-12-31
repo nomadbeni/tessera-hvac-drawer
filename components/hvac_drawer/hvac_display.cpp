@@ -335,8 +335,9 @@ class PictureView : private HvacDrawerPlugin::Asker {
     take_sent_tap();
     const uint32_t now = esphome::millis();
     if (pending_ >= 0 && now - pending_ms_ >= ANSWER_MS) {
+      const bool value = pending_ < doc_.tap_count && (doc_.taps[pending_].is_number || doc_.taps[pending_].is_select);
       mark_tap(-1);
-      note("tap_no_answer");
+      note(value ? "tap_no_new_value" : "tap_no_answer");
     }
     if (note_key_ && now - note_ms_ >= NOTE_MS) note_key_ = nullptr;
     if (picture_ == Picture::WAITING && none_seen_ && now - asked_ms_ >= PICTURE_GRACE_MS) picture_ = Picture::MISSING;
@@ -465,7 +466,8 @@ class PictureView : private HvacDrawerPlugin::Asker {
 
   // The same drawing with other values: only what differs is drawn again.
   void change_to(const Doc &next) {
-    const Change change = take_values(doc_, next, MOST_AREAS, [this](int i) { touch(rect(i)); }, [this](int i) { fit(i); });
+    const Change change = take_values(doc_, next, MOST_AREAS, [this](int i) { touch(rect(i)); }, [this](int i) { fit(i); },
+                                      pending_ >= 0 && pending_ < doc_.tap_count ? &doc_.taps[pending_] : nullptr);
     if (change.all) lv_obj_invalidate(layer_);
     if (change.answered && pending_ >= 0) {
       mark_tap(-1);
@@ -631,7 +633,7 @@ class PictureView : private HvacDrawerPlugin::Asker {
     }
     write_strip();
   }
-  // What the confirmation popup sent for this entity.
+  // What a popup sent for this entity.
   void take_sent_tap() {
     const auto &last = plugin_->sent_tap();
     if (last.number == seen_tap_) return;
@@ -774,6 +776,11 @@ class PictureView : private HvacDrawerPlugin::Asker {
 static_assert(sizeof(PictureView) <= static_cast<size_t>(member_bytes()), "raise display::member_bytes() and the manifest's memory");
 #endif
 
+// Closes a popup of a tap area when its drawing is gone (Popup::on_state).
+void close_when_gone(HvacDrawerPlugin *plugin, JsonObjectConst data, const char *rev) {
+  if (drawing_gone(data["wait"] | "", data["state"] | "", data["attributes"]["rev"] | "", rev)) tessera::close_popup(plugin);
+}
+
 class TapPopup : public tessera::Popup {
  public:
   TapPopup(HvacDrawerPlugin *plugin, const char *entity, const char *rev, int index, uint32_t question,
@@ -814,10 +821,7 @@ class TapPopup : public tessera::Popup {
   }
 
   // Another drawing came while it was open: the index may mean another part there.
-  void on_state(JsonObjectConst data) override {
-    const char *rev = data["attributes"]["rev"] | "";
-    if (std::strcmp(rev, rev_) != 0) tessera::close_popup(plugin_);
-  }
+  void on_state(JsonObjectConst data) override { close_when_gone(plugin_, data, rev_); }
 
   // Once only: a second tap before the core has closed the popup sends nothing again.
   void on_tap() override {
@@ -920,6 +924,8 @@ class TrendPopup : public tessera::Popup, public HvacDrawerPlugin::TrendListener
     lv_obj_set_style_border_width(plot_, 1, 0);
     lv_obj_add_event_cb(plot_, draw_plot_cb, LV_EVENT_DRAW_MAIN, this);
     plugin_->set_trend_listener(this);
+    const auto &last = plugin_->history_ask();
+    if (last.slot == slot_ && !std::strcmp(last.entity.c_str(), entity_)) pace_.sent(last.ms);
     request_history(24);
   }
   void on_theme() override {
@@ -938,12 +944,12 @@ class TrendPopup : public tessera::Popup, public HvacDrawerPlugin::TrendListener
     else if (b24h_.hit(at.x, at.y)) request_history(24);
     else if (b7d_.hit(at.x, at.y)) request_history(168);
   }
+  void on_interval(uint32_t) override { ask_in_turn(); }
   void on_history(JsonObjectConst msg) override {
-    if ((msg["re"] | 0u) != req_id_) return;
+    if (!req_id_ || (msg["re"] | 0u) != req_id_) return;  // none is awaited, or it is of a span chosen before
+    req_id_ = 0;
     if (!(msg["ok"] | false)) {
-      count_ = 0;
-      if (plot_) lv_obj_invalidate(plot_);
-      ui::set_text(status_, plugin_->text("trend_no_data"));
+      if (!pace_.refused(msg["error"] | "")) no_data();
       return;
     }
     JsonObjectConst res = msg["result"];
@@ -1003,22 +1009,39 @@ class TrendPopup : public tessera::Popup, public HvacDrawerPlugin::TrendListener
     b24h_.paint(hours_ == 24 ? theme::ACCENT : theme::BUTTON, hours_ == 24 ? theme::ON_ACCENT : theme::INK);
     b7d_.paint(hours_ == 168 ? theme::ACCENT : theme::BUTTON, hours_ == 168 ? theme::ON_ACCENT : theme::INK);
   }
+  // The curve that shows stays until the new one comes.
   void request_history(int hours) {
     hours_ = hours;
     paint_buttons();
+    ui::set_text(status_, plugin_->text("trend_loading"));
+    req_id_ = 0;
+    pace_.want();
+    ask_in_turn();
+  }
+  void ask_in_turn() {
+    const uint32_t now = esphome::millis();
+    if (!pace_.due(now)) return;
     JsonDocument req;
     req["ask"] = "hvac_drawer/history";
     req["data"]["entity_id"] = entity_;
     req["data"]["rev"] = rev_;
     req["data"]["slot"] = slot_;
-    req["data"]["hours"] = hours;
+    req["data"]["hours"] = hours_;
+    pace_.sent(now);
     req_id_ = tessera::send(plugin_, req.as<JsonObjectConst>());
-    ui::set_text(status_, req_id_ ? plugin_->text("trend_loading") : plugin_->text("trend_no_data"));
+    if (req_id_) plugin_->tell_history(entity_, slot_, now);
+    else no_data();
+  }
+  void no_data() {
+    count_ = 0;
+    if (plot_) lv_obj_invalidate(plot_);
+    ui::set_text(status_, plugin_->text("trend_no_data"));
   }
   HvacDrawerPlugin *plugin_;
   int slot_;
   int hours_ = 24;
-  uint32_t req_id_ = 0;
+  uint32_t req_id_ = 0;  // the request whose answer is awaited, 0 for none
+  HistoryPace pace_;
   int count_ = 0;
   float min_ = 0.0f, max_ = 0.0f;
   float pts_[60] = {};
@@ -1032,13 +1055,18 @@ class TrendPopup : public tessera::Popup, public HvacDrawerPlugin::TrendListener
 // Option picker popup for select / input_select tap areas (issue #52).
 class SelectPopup : public tessera::Popup, public HvacDrawerPlugin::SelectListener {
  public:
-  SelectPopup(HvacDrawerPlugin *plugin, const char *entity, const char *rev, int index, const char *name = "")
-      : plugin_(plugin), index_(index) {
+  SelectPopup(HvacDrawerPlugin *plugin, const char *entity, const char *rev, int index, uint32_t question,
+              const char *name = "")
+      : plugin_(plugin), index_(index), question_(question) {
     copy_str(entity_, sizeof(entity_), entity);
     copy_str(rev_, sizeof(rev_), rev);
     copy_str(name_, sizeof(name_), name ? name : "");
   }
-  ~SelectPopup() override { plugin_->clear_select_listener(this); }
+  ~SelectPopup() override {
+    plugin_->clear_select_listener(this);
+    plugin_->end_question(question_);
+  }
+  void on_state(JsonObjectConst data) override { close_when_gone(plugin_, data, rev_); }
   void open(const tessera::PopupContext &c) override {
     width_ = c.width;
     height_ = c.height;
@@ -1117,7 +1145,9 @@ class SelectPopup : public tessera::Popup, public HvacDrawerPlugin::SelectListen
     for (int i = 0; i < count_; ++i) {
       if (keys_[i].hit(at.x, at.y)) {
         done_ = true;
-        send_select(entity_, rev_, index_, opts_[i]);
+        const bool went = send_select(entity_, rev_, index_, opts_[i]);
+        // The option that is on already changes nothing, so there is no change to wait for.
+        if (!went || std::strcmp(opts_[i], current_) != 0) plugin_->tell_tap(entity_, rev_, index_, went);
         tessera::close_popup(plugin_);
         return;
       }
@@ -1129,6 +1159,7 @@ class SelectPopup : public tessera::Popup, public HvacDrawerPlugin::SelectListen
   static constexpr int OPT_BYTES = 64;
   HvacDrawerPlugin *plugin_;
   int index_;
+  uint32_t question_;
   uint32_t req_id_ = 0;
   int width_ = 0, height_ = 0, top_y_ = 0, count_ = 0;
   char entity_[ENTITY_BYTES] = {};
@@ -1144,13 +1175,18 @@ class SelectPopup : public tessera::Popup, public HvacDrawerPlugin::SelectListen
 // Numeric setpoint adjuster popup for number / input_number tap areas (issue #57).
 class NumberPopup : public tessera::Popup, public HvacDrawerPlugin::NumberListener {
  public:
-  NumberPopup(HvacDrawerPlugin *plugin, const char *entity, const char *rev, int index, const char *name = "")
-      : plugin_(plugin), index_(index) {
+  NumberPopup(HvacDrawerPlugin *plugin, const char *entity, const char *rev, int index, uint32_t question,
+              const char *name = "")
+      : plugin_(plugin), index_(index), question_(question) {
     copy_str(entity_, sizeof(entity_), entity);
     copy_str(rev_, sizeof(rev_), rev);
     copy_text(name_, sizeof(name_), name);
   }
-  ~NumberPopup() override { plugin_->clear_number_listener(this); }
+  ~NumberPopup() override {
+    plugin_->clear_number_listener(this);
+    plugin_->end_question(question_);
+  }
+  void on_state(JsonObjectConst data) override { close_when_gone(plugin_, data, rev_); }
   void open(const tessera::PopupContext &c) override {
     parent_ = c.parent;
     width_ = c.width;
@@ -1260,6 +1296,12 @@ class NumberPopup : public tessera::Popup, public HvacDrawerPlugin::NumberListen
     ready_ = true;
     paint_value();
   }
+  // Fast taps on - and + all count; on the other two a second one is a bounce.
+  bool tap_repeats() override {
+    if (done_ || !ready_) return false;
+    const auto at = tessera::tap_point();
+    return minus_key_.hit(at.x, at.y) || plus_key_.hit(at.x, at.y);
+  }
   void on_tap() override {
     if (done_ || !ready_) return;
     const auto at = tessera::tap_point();
@@ -1288,7 +1330,7 @@ class NumberPopup : public tessera::Popup, public HvacDrawerPlugin::NumberListen
     }
     if (save_key_.hit(at.x, at.y)) {
       done_ = true;
-      if (changed_) send_number(entity_, rev_, index_, value_);
+      if (changed_) plugin_->tell_tap(entity_, rev_, index_, send_number(entity_, rev_, index_, value_));
       tessera::close_popup(plugin_);
       return;
     }
@@ -1303,6 +1345,7 @@ class NumberPopup : public tessera::Popup, public HvacDrawerPlugin::NumberListen
   }
   HvacDrawerPlugin *plugin_;
   int index_;
+  uint32_t question_;
   uint32_t req_id_ = 0;
   int width_ = 0, height_ = 0, top_y_ = 0;
   double min_ = 0.0, max_ = 100.0, step_ = 1.0, value_ = 0.0, initial_ = 0.0;
@@ -1321,23 +1364,8 @@ class NumberPopup : public tessera::Popup, public HvacDrawerPlugin::NumberListen
 bool PictureView::tap(int x, int y) {
   const int index = hit_tap(doc_, map_, x, y, finger());
   if (index >= 0) {
-    if (doc_.taps[index].is_select) {
-      HvacDrawerPlugin *plugin = plugin_;
-      const std::string entity = entity_, rev = doc_.rev, tname = doc_.taps[index].name;
-      tessera::show_popup(plugin_, [plugin, entity, rev, index, tname]() {
-        return new SelectPopup(plugin, entity.c_str(), rev.c_str(), index, tname.c_str());
-      }, tessera::PopupWidth::WIDE);
-      return true;
-    }
-    if (doc_.taps[index].is_number) {
-      HvacDrawerPlugin *plugin = plugin_;
-      const std::string entity = entity_, rev = doc_.rev, tname = doc_.taps[index].name;
-      tessera::show_popup(plugin_, [plugin, entity, rev, index, tname]() {
-        return new NumberPopup(plugin, entity.c_str(), rev.c_str(), index, tname.c_str());
-      }, tessera::PopupWidth::WIDE);
-      return true;
-    }
-    if (!doc_.taps[index].confirm) {
+    const bool select = doc_.taps[index].is_select, number = doc_.taps[index].is_number;
+    if (!select && !number && !doc_.taps[index].confirm) {
       sent(index, send_tap(entity_, doc_.rev, index));
       return true;
     }
@@ -1345,9 +1373,12 @@ bool PictureView::tap(int x, int y) {
     const std::string entity = entity_, rev = doc_.rev, tname = doc_.taps[index].name;
     const uint32_t question = plugin_->ask(this);
     mark_question(index);
-    if (!tessera::show_popup(plugin_, [plugin, entity, rev, index, question, tname]() {
-          return new TapPopup(plugin, entity.c_str(), rev.c_str(), index, question, tname.c_str());
-        }))
+    auto make = [plugin, entity, rev, index, question, tname, select, number]() -> tessera::Popup * {
+      if (select) return new SelectPopup(plugin, entity.c_str(), rev.c_str(), index, question, tname.c_str());
+      if (number) return new NumberPopup(plugin, entity.c_str(), rev.c_str(), index, question, tname.c_str());
+      return new TapPopup(plugin, entity.c_str(), rev.c_str(), index, question, tname.c_str());
+    };
+    if (!tessera::show_popup(plugin_, make, select || number ? tessera::PopupWidth::WIDE : tessera::PopupWidth::ALERT))
       plugin_->end_question(question);
     return true;
   }

@@ -1,6 +1,6 @@
 #pragma once
 
-// The picture tile's part without LVGL or ESPHome (docs/DISPLAY.md, `hvac-display` 2): reads the attributes the
+// The picture tile's part without LVGL or ESPHome (docs/DISPLAY.md, `hvac-display` 1 to 3): reads the attributes the
 // `hvac_drawer` integration gives its image entity, and computes where everything stands. Pure functions, so
 // tests/test_display.cpp runs them on a computer. Whatever comes in is checked here: nothing in the attributes can
 // write outside a buffer or put a half character on the glass.
@@ -510,11 +510,25 @@ inline int whole(const char *text, int most) {
   return !digits ? -1 : out > most ? most : out;
 }
 
+// Whether the drawing a popup was opened from is gone: another `rev`, or the entity has no drawing now. The popup's index
+// may mean another part there, and the integration refuses what it sends.
+inline bool drawing_gone(const char *wait, const char *state, const char *rev, const char *own_rev) {
+  if ((wait && wait[0]) || !state || !state[0] || !std::strcmp(state, "unavailable")) return true;
+  return !rev || std::strcmp(rev, own_rev) != 0;
+}
+
+// Whether a value or a position bar lies on a tap area.
+inline bool lies_on(const Slot &s, const Tap &t) {
+  if (s.kind != 'V' && s.kind != 'P') return false;
+  return s.x < t.x + t.w && s.x + (s.w > 0 ? s.w : 1) > t.x && s.y >= t.y && s.y < t.y + t.h;
+}
+
 // Whether the change from `a` to `b` can be the answer to a tap: a state, or a word (a pump's "On"). A measured number
-// changes by itself all the time.
-inline bool answers_tap(const Slot &a, const Slot &b) {
+// changes by itself all the time, so a number answers only on the area that waits (`waiting`), when that set a value.
+inline bool answers_tap(const Slot &a, const Slot &b, const Tap *waiting = nullptr) {
   if (a.state != b.state) return true;
   if (!std::strcmp(a.text, b.text)) return false;
+  if (waiting && (waiting->is_number || waiting->is_select) && lies_on(b, *waiting)) return true;
   const char c = b.text[0] == '-' ? b.text[1] : b.text[0];
   return b.kind == 'A' || (b.kind == 'V' && (c < '0' || c > '9'));
 }
@@ -526,13 +540,15 @@ inline bool differs(const Slot &a, const Slot &b) {
 
 // Takes over what may change without a new `rev`: `doc` is the drawing that shows, `next` the same one with other
 // values. `touch(i)` runs before and after each element that differs, `fit(i)` in between, with its new values; past
-// `most` elements nothing is touched, and `all` says to draw everything again.
+// `most` elements nothing is touched, and `all` says to draw everything again. `waiting`: the tap area that waits for its
+// answer, if any.
 struct Change {
   int slots = 0;
   bool all = false;
   bool answered = false;  // one of them can be the answer to a tap
 };
-template <typename Touch, typename Fit> Change take_values(Doc &doc, const Doc &next, int most, Touch &&touch, Fit &&fit) {
+template <typename Touch, typename Fit>
+Change take_values(Doc &doc, const Doc &next, int most, Touch &&touch, Fit &&fit, const Tap *waiting = nullptr) {
   Change c;
   // The bells' lists are no element's: taken also when no element looks different.
   std::memcpy(doc.alarm_names_raw, next.alarm_names_raw, sizeof(doc.alarm_names_raw));
@@ -543,7 +559,7 @@ template <typename Touch, typename Fit> Change take_values(Doc &doc, const Doc &
     Slot &s = doc.slots[i];
     const Slot &n = next.slots[i];
     if (!differs(s, n)) continue;
-    c.answered = c.answered || answers_tap(s, n);
+    c.answered = c.answered || answers_tap(s, n, waiting);
     if (!c.all) touch(i);
     s = n;
     fit(i);
@@ -974,6 +990,37 @@ ListLayout list_layout(const char *text, int width, int height, int key, int cor
   // Where neither shows all of it, the one that shows more.
   return two.whole() || two.shown * one.lines > one.shown * two.lines ? two : one;
 }
+
+// ---- Asking for history ----
+
+// When a trend popup asks. The integration answers one request per value in 2 seconds, whatever its span, and refuses the
+// rest (`too_often`). So a new span waits for its turn, and only the last one chosen is asked for. The Tessera app hands
+// on a refusal without its code, so one of an unknown kind is tried once more; one that says too_often a few times.
+struct HistoryPace {
+  static constexpr uint32_t GAP_MS = 2250;  // the 2 seconds, and room for a message that travels faster than the last
+  static constexpr int TRIES = 5;
+  uint32_t asked_ms = 0;
+  bool asked = false;   // something was asked at asked_ms
+  bool wanted = false;  // a request is to go out
+  int refusals = 0;
+
+  void want() {
+    wanted = true;
+    refusals = 0;
+  }
+  bool due(uint32_t now) const { return wanted && (!asked || now - asked_ms >= GAP_MS); }
+  void sent(uint32_t now) {
+    wanted = false;
+    asked = true;
+    asked_ms = now;
+  }
+  // True when it is asked again in its turn, so there is nothing to say yet.
+  bool refused(const char *error) {
+    const bool too_often = error && std::strstr(error, "too_often");
+    if (++refusals > (too_often ? TRIES : 1)) return false;
+    return wanted = true;
+  }
+};
 
 // ---- Number setpoint stepping and formatting (#57) ----
 
