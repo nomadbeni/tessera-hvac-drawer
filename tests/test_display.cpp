@@ -60,6 +60,7 @@ struct Attributes {
   std::string rev = "0123abcd", alt = "image.hvac_kazanhaz_vilagos";
   int n = 0;
   std::vector<std::string> d, v, s;
+  std::vector<std::string> t, an, a;  // fmt 3, optional
 
   // Loads with a scratch and a Doc of exactly the sizes the tile has, so a sanitizer sees any step beside them.
   std::unique_ptr<Doc> load_doc() const {
@@ -74,7 +75,7 @@ struct Attributes {
       for (const auto &p : list) out.push_back(p.c_str());
       return out;
     };
-    const auto pd = pieces(d), pv = pieces(v), ps = pieces(s);
+    const auto pd = pieces(d), pv = pieces(v), ps = pieces(s), pt = pieces(t), pan = pieces(an), pa = pieces(a);
     Input in;
     in.chosen = chosen;
     in.wait = wait;
@@ -92,6 +93,12 @@ struct Attributes {
     in.d_count = static_cast<int>(pd.size());
     in.v_count = static_cast<int>(pv.size());
     in.s_count = static_cast<int>(ps.size());
+    in.t = pt.data();
+    in.an = pan.data();
+    in.a = pa.data();
+    in.t_count = static_cast<int>(pt.size());
+    in.an_count = static_cast<int>(pan.size());
+    in.a_count = static_cast<int>(pa.size());
     std::unique_ptr<char[]> scratch(new char[V_BYTES]);
     const Issue issue = load(in, scratch.get(), V_BYTES, doc);
     CHECK(issue == doc.issue);
@@ -504,6 +511,92 @@ static void test_layout() {
   CHECK(bar_fill(slot('P', 0, 0, 50, 0, 'u', "50"), 50) == -1 && bar_fill(slot('P', 0, 0, 50, 0, '-', ""), 50) == -1);
 }
 
+// What changes without a new `rev` reaches the drawing that shows: values, trend marks and the alarm list.
+static void test_live_changes() {
+  // A value with a trend, a bell with three names and one with two.
+  auto live = [](const char *v, const char *s, const char *t, const char *a) {
+    Attributes out = make("2" + nn(800) + nn(400) + "V" + nn(100) + nn(50) + nn(90) + "1l1" + "A" + nn(600) + nn(100) + "A" +
+                              nn(600) + nn(200),
+                          3, v, s);
+    out.fmt = 3;
+    out.p = "00000001";
+    out.t = chunks(t);
+    out.an = chunks("Kazán|Szivattyú|Puffer;Szűrő|Fagy");
+    if (a) out.a = chunks(a);
+    return out.load_doc();
+  };
+  std::vector<int> touched, fitted;
+  auto take = [&](Doc &doc, const Doc &next) {
+    touched.clear();
+    fitted.clear();
+    return take_values(doc, next, MOST_AREAS, [&](int i) { touched.push_back(i); }, [&](int i) { fitted.push_back(i); });
+  };
+  auto names = [](const Doc &doc, int bell) {
+    char out[ALARM_RAW_BYTES];
+    const int n = active_alarm_list(doc, bell, out, sizeof(out));
+    return std::to_string(n) + ":" + out;
+  };
+
+  // Issue #32: starts without an alarm, then one comes.
+  auto doc = live("48,6|0|0", "---", "=..", "|");
+  CHECK(doc->issue == Issue::NONE && names(*doc, 0) == "0:" && names(*doc, 1) == "0:");
+  Change c = take(*doc, *live("48,6|1|0", "-f-", "=..", "1|"));
+  CHECK(c.slots == 1 && c.answered && names(*doc, 0) == "1:Szivattyú" && names(*doc, 1) == "0:");
+  // The same without the attribute at the start.
+  doc = live("48,6|0|0", "---", "=..", nullptr);
+  take(*doc, *live("48,6|0|1", "--f", "=..", "|1"));
+  CHECK(names(*doc, 0) == "0:" && names(*doc, 1) == "1:Fagy");
+  // Starts with alarm 0, then 1 and 2 are active.
+  doc = live("48,6|1|0", "-f-", "=..", "0|");
+  CHECK(names(*doc, 0) == "1:Kazán");
+  take(*doc, *live("48,6|2|0", "-f-", "=..", "12|"));
+  CHECK(names(*doc, 0) == "2:Szivattyú\nPuffer");
+  // Another alarm with the same count: no element looks different, the list is a new one all the same.
+  c = take(*doc, *live("48,6|2|0", "-f-", "=..", "02|"));
+  CHECK(c.slots == 0 && touched.empty() && names(*doc, 0) == "2:Kazán\nPuffer");
+  // All over, and the names left out of the message: nothing old stays.
+  take(*doc, *live("48,6|0|0", "---", "=..", "|"));
+  CHECK(names(*doc, 0) == "0:");
+  doc = live("48,6|1|0", "-f-", "=..", "0|");
+  auto bare = live("48,6|1|0", "-f-", "=..", "1|");
+  bare->alarm_names_raw[0] = '\0';
+  take(*doc, *bare);
+  CHECK(names(*doc, 0) == "0:");
+  // The names can come later too.
+  take(*doc, *live("48,6|1|0", "-f-", "=..", "1|"));
+  CHECK(names(*doc, 0) == "1:Szivattyú");
+
+  // Issue #35: only the trend changes. The value is measured and drawn again, before and after, and is no answer to a tap.
+  for (const char *from : {"+..", "-..", "=..", "..."})
+    for (const char *to : {"+..", "-..", "=..", "..."}) {
+      doc = live("48,6|0|0", "---", from, "|");
+      c = take(*doc, *live("48,6|0|0", "---", to, "|"));
+      CHECK(doc->slots[0].trend == to[0] && !c.answered && !c.all);
+      const bool arrow_from = from[0] == '+' || from[0] == '-', arrow_to = to[0] == '+' || to[0] == '-';
+      // "=" and "." both show no arrow.
+      const bool other = from[0] != to[0] && (arrow_from || arrow_to);
+      if (other) CHECK(c.slots == 1 && touched == std::vector<int>({0, 0}) && fitted == std::vector<int>({0}));
+      if (from[0] == to[0]) CHECK(c.slots == 0 && touched.empty());
+    }
+
+  // The arrow lies within what is drawn again, wherever the value stands, and moves no text that has room.
+  const Mapping m = contain({0, 0, 800, 400}, 800, 400);
+  const Metrics k;
+  for (char align : {'l', 'c', 'r'})
+    for (char state : {'-', 'r'})
+      for (int x : {0, 300, 795}) {
+        const Slot s = slot('V', x, 50, 80, align, state, "12345");
+        TextFit f;
+        f.width = 40;
+        const Rect plain = slot_rect(m, s, f, k, 800, 400);
+        f.arrow = 12;
+        const Rect r = slot_rect(m, s, f, k, 800, 400);
+        CHECK(k.pad + lead(s, k) + f.width + f.arrow <= r.w && r.w == plain.w + f.arrow && r.h == plain.h);
+        CHECK(r.x >= 0 && r.x + r.w <= 800);
+        if (x == 300) CHECK(r.x == plain.x);
+      }
+}
+
 static void test_taps() {
   const auto doc = sample().load_doc();  // areas: 280,180 48x48 (asks first) and 320,180 60x60
   const Mapping m = contain({0, 0, 1228, 685}, 1228, 685);
@@ -665,6 +758,7 @@ int main() {
   test_noise();
   test_mapping();
   test_layout();
+  test_live_changes();
   test_taps();
   test_marks();
   test_lag();

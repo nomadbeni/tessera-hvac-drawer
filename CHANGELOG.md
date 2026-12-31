@@ -3,6 +3,8 @@
 ## 0.8.0
 
 - **Valódi kijelzőn még nincs kipróbálva.**
+- **Kiadatlan, a 0.8.0 után – Élő riasztáslista (#32):** a harang ablaka a menet közben érkező, megszűnő vagy cserélődő riasztásokat is a friss nevekkel mutatja. Eddig új rajz (`rev`) érkezéséig a régi lista maradt, vagy az ablak meg sem nyílt.
+- **Kiadatlan, a 0.8.0 után – Trendnyíl (#35):** a nyíl akkor is frissül vagy eltűnik, ha csak a trend változik, az érték nem. A nyíl helye beleszámít az érték újrarajzolt és koppintható területébe, így a csempe jobb szélén sem lóg ki; az érték szövege a nyíl megjelenésekor nem mozdul el, ha van mellette hely.
 - **Alapjel és számérték állítása a kijelzőről (`NumberPopup`, #57):** a `hvac-display` 3 `d` rekord `"3"` jelzője (`number` / `input_number` érintési terület) koppintásra felugró értékállító ablakot nyit (`hvac_drawer/number` WS lekéréssel, `−`/`+` léptetéssel a `min`–`max` tartományban `step` lépésközzel, akár 6 tizedesjegyig, UTF-8-biztos szövegvágással, **Mégse** / **Beállítás** gombbal a `hvac_drawer.set_number` művelethez).
 - Új jogosultságok a `tessera-plugin.yaml`-ban (`hvac_drawer.set_number`, `hvac_drawer/number`), magyar és angol fordítások, C++ egységtesztek és kijelzős próbalista 8. szakasz (`docs/KIJELZOS-PROBA.md`).
 - Közös szerződés (`docs/DISPLAY.md`): `tap_kinds` az info válaszban, frissítési sorrend (plugin → integráció → kártya), automatikus `select`/`number` érintés pontos feltétele és `set_number` hibakódok.

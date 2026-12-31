@@ -453,6 +453,10 @@ class PictureView : private HvacDrawerPlugin::Asker {
     if (s.kind == 'V') {
       f = fit_text(s, map_len(map_, s.w), metrics_,
                    [](const char *text, int font) { return ui::text_width(text, SIZES[font]); });
+      if (trend_marked(s)) {
+        const int w = ARROW_GAP + ui::text_width(trend_arrow(s, f.font), SIZES[f.font]);
+        f.arrow = static_cast<uint8_t>(w > 255 ? 255 : w);
+      }
     } else if (s.kind == 'A' && whole(s.text, BELL_COUNT_MOST) > 0) {
       f.width = static_cast<int16_t>(ui::text_width(s.text, SIZES[0]));
     }
@@ -461,29 +465,13 @@ class PictureView : private HvacDrawerPlugin::Asker {
 
   // The same drawing with other values: only what differs is drawn again.
   void change_to(const Doc &next) {
-    int changed = 0;
-    for (int i = 0; i < doc_.slot_count; ++i) changed += differs(doc_.slots[i], next.slots[i]);
-    const bool all = changed > MOST_AREAS;
-    bool answered = false;
-    for (int i = 0; i < doc_.slot_count && changed; ++i) {
-      Slot &s = doc_.slots[i];
-      const Slot &n = next.slots[i];
-      if (!differs(s, n)) continue;
-      answered = answered || answers_tap(s, n);
-      if (!all) touch(rect(i));
-      s = n;
-      fit(i);
-      if (!all) touch(rect(i));
-    }
-    if (all) lv_obj_invalidate(layer_);
-    if (answered && pending_ >= 0) {
+    const Change change = take_values(doc_, next, MOST_AREAS, [this](int i) { touch(rect(i)); }, [this](int i) { fit(i); });
+    if (change.all) lv_obj_invalidate(layer_);
+    if (change.answered && pending_ >= 0) {
       mark_tap(-1);
       note_key_ = nullptr;
       write_strip();
     }
-  }
-  static bool differs(const Slot &a, const Slot &b) {
-    return a.state != b.state || std::strcmp(a.text, b.text) != 0;
   }
 
   // `quiet`: a picture of this drawing shows already, so nothing is said while the next one comes.
@@ -693,6 +681,12 @@ class PictureView : private HvacDrawerPlugin::Asker {
     }
   }
 
+  static constexpr int ARROW_GAP = 2;  // between a value's text and its trend arrow
+  static const char *trend_arrow(const Slot &s, int font) {
+    if (s.trend == '+') return ui::covers("↑", SIZES[font]) ? "↑" : "^";
+    return ui::covers("↓", SIZES[font]) ? "↓" : "v";
+  }
+
   void draw_value(const Pen &pen, const Slot &s, const TextFit &f, const lv_area_t &a) const {
     const Mark *mark = mark_for(s.state);
     if (value_framed(s)) {
@@ -704,12 +698,9 @@ class PictureView : private HvacDrawerPlugin::Asker {
     }
     pen.text(a.x1 + metrics_.pad + lead(s, metrics_), a.y1 + 1, f.width + 2, s.text, SIZES[f.font],
              ui::color(s.state == 'u' ? theme::MUTED : theme::INK));
-    if (s.trend == '+' || s.trend == '-') {
-      const char *arrow = s.trend == '+'
-                              ? (ui::covers("↑", SIZES[f.font]) ? "↑" : "^")
-                              : (ui::covers("↓", SIZES[f.font]) ? "↓" : "v");
-      pen.text(a.x1 + metrics_.pad + lead(s, metrics_) + f.width + 2, a.y1 + 1, ui::px(14), arrow, SIZES[f.font],
-               ui::color(s.trend == '+' ? theme::ACCENT : theme::MUTED));
+    if (trend_marked(s)) {
+      pen.text(a.x1 + metrics_.pad + lead(s, metrics_) + f.width + ARROW_GAP, a.y1 + 1, f.arrow, trend_arrow(s, f.font),
+               SIZES[f.font], ui::color(s.trend == '+' ? theme::ACCENT : theme::MUTED));
     }
   }
 
