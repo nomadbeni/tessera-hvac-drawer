@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cmath>
+
 #include "esphome/components/smart_display/plugin_api.h"
 #include "esphome/core/component.h"
 #include "hvac_schema.h"
@@ -18,15 +20,16 @@ class HvacDrawerPlugin : public esphome::Component, public tessera::Plugin {
   // False when none is kept for `tile` or it cannot be read (then it is dropped).
   bool options_of(int tile, JsonDocument &out);
 
-  // The last tap sent from the confirmation popup of a picture tile or card, for the view that shows that entity: a
-  // popup outlives the tile it came from, so it never points at one.
+  // The last thing sent from a popup of a picture tile or card (a confirmed tap, an option, a value), for the view that
+  // shows that entity: a popup outlives the tile it came from, so it never points at one.
   struct SentTap {
     uint32_t number = 0;  // counts up with each
     tessera::Text entity, rev;
     int index = -1;
     bool sent = false;
+    double value = NAN;  // the number that was set
   };
-  void tell_tap(const char *entity, const char *rev, int index, bool sent);
+  void tell_tap(const char *entity, const char *rev, int index, bool sent, double value = NAN);
   const SentTap &sent_tap() const { return sent_tap_; }
 
   // Who asked the question that shows, so its mark goes the moment the popup does, whatever closed it. One popup shows
@@ -41,6 +44,19 @@ class HvacDrawerPlugin : public esphome::Component, public tessera::Plugin {
   uint32_t ask(Asker *asker);             // the number of a new question; the one before is over
   void end_question(uint32_t number);     // its popup is gone; nothing for an older question
   void forget_question(const Asker *asker);
+
+  // The last history request, also of a popup that is closed: the integration counts it for the next one of that value.
+  struct HistoryAsk {
+    tessera::Text entity;
+    int slot = -1;
+    uint32_t ms = 0;
+  };
+  void tell_history(const char *entity, int slot, uint32_t ms) {
+    history_ask_.entity = entity;
+    history_ask_.slot = slot;
+    history_ask_.ms = ms;
+  }
+  const HistoryAsk &history_ask() const { return history_ask_; }
 
   // Receives replies to tessera::send() (hvac_drawer/history) while TrendPopup is open.
   class TrendListener {
@@ -88,6 +104,7 @@ class HvacDrawerPlugin : public esphome::Component, public tessera::Plugin {
   // The picture tile and its card (hvac_display.cpp).
   void add_display();
   SentTap sent_tap_;
+  HistoryAsk history_ask_;
   Asker *asker_ = nullptr;
   TrendListener *trend_listener_ = nullptr;
   SelectListener *select_listener_ = nullptr;

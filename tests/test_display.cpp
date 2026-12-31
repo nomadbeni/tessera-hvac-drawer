@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "../components/hvac_drawer/hvac_display.h"
+#include "card_layouts.h"
 
 using namespace hvac_drawer::display;
 
@@ -530,7 +531,7 @@ static void test_live_changes() {
   auto take = [&](Doc &doc, const Doc &next) {
     touched.clear();
     fitted.clear();
-    return take_values(doc, next, MOST_AREAS, [&](int i) { touched.push_back(i); }, [&](int i) { fitted.push_back(i); });
+    return take_values(doc, next, MOST_AREAS, -1, [&](int i) { touched.push_back(i); }, [&](int i) { fitted.push_back(i); });
   };
   auto names = [](const Doc &doc, int bell) {
     char out[ALARM_RAW_BYTES];
@@ -637,6 +638,17 @@ static void test_taps() {
   CHECK(!answers_tap(slot('V', 0, 0, 9, 'l', '-', "1"), slot('V', 0, 0, 9, 'l', '-', "-1")));
   CHECK(answers_tap(slot('V', 0, 0, 9, 'l', '-', "Ki"), slot('V', 0, 0, 9, 'l', '-', "Be")));
   CHECK(!answers_tap(slot('P', 0, 0, 9, 0, '-', "1"), slot('P', 0, 0, 9, 0, '-', "2")));
+  // Issue #37: a number answers only where the value that was set may show, a switch never by a number.
+  for (char kind : {'V', 'P'}) {
+    CHECK(answers_tap(slot(kind, 0, 0, 9, 'l', '-', "40"), slot(kind, 0, 0, 9, 'l', '-', "60"), true));
+    CHECK(!answers_tap(slot(kind, 0, 0, 9, 'l', '-', "40"), slot(kind, 0, 0, 9, 'l', '-', "40"), true));
+  }
+
+  // Issue #37: a popup's drawing is gone with another `rev`, and when the entity has no drawing.
+  CHECK(!drawing_gone("", "2026-12-31T10:00:00", "0123abcd", "0123abcd") && !drawing_gone(nullptr, "unknown", "0123abcd", "0123abcd"));
+  CHECK(drawing_gone("", "2026-12-31T10:00:00", "0123abce", "0123abcd") && drawing_gone("", "x", "", "0123abcd"));
+  CHECK(drawing_gone("", "unavailable", "0123abcd", "0123abcd") && drawing_gone("", "x", nullptr, "0123abcd"));
+  CHECK(drawing_gone("loading", "x", "0123abcd", "0123abcd") && drawing_gone("", "", "0123abcd", "0123abcd"));
 }
 
 static void test_marks() {
@@ -852,6 +864,212 @@ static void test_popup_code() {
     }
   }
   CHECK(made >= 9);
+
+  auto has = [&](const char *name, const std::string &words) {
+    const bool found = body_of(display, name).find(words) != std::string::npos;
+    if (!found) std::printf("%s has no: %s\n", name, words.c_str());
+    CHECK(found);
+  };
+  // Issue #37: every popup of a tap area closes with its drawing, frees its question and tells what it sent.
+  for (const char *name : {"TapPopup", "SelectPopup", "NumberPopup"}) {
+    has(name, "void on_state(JsonObjectConst data) override { close_when_gone(plugin_, data, rev_); }");
+    has(name, "plugin_->end_question(");
+    has(name, "plugin_->tell_tap(entity_, rev_, index_, ");
+  }
+  // What they close with, and the area that waits, reach the functions that decide.
+  auto code_has = [&](const std::string &words) {
+    if (display.find(words) == std::string::npos) std::printf("hvac_display.cpp has no: %s\n", words.c_str());
+    CHECK(display.find(words) != std::string::npos);
+  };
+  code_has("void close_when_gone(HvacDrawerPlugin *plugin, JsonObjectConst data, const char *rev) {\n"
+           "  if (drawing_gone(data[\"wait\"] | \"\", data[\"state\"] | \"\", data[\"attributes\"][\"rev\"] | \"\", rev)) "
+           "tessera::close_popup(plugin);\n}");
+  code_has("take_values(doc_, next, MOST_AREAS, pending_, ");
+  code_has("const bool missed = misses_answer(doc_, pending_, pending_value_);");
+  code_has("if (missed) note(");
+  code_has("sent(last.index, last.sent, last.value);");
+  has("NumberPopup", "send_number(entity_, rev_, index_, value_), value_);");
+  // Issue #38: a request goes out in its turn only, and a refusal is not "no data" before the next try.
+  has("TrendPopup", "void on_interval(uint32_t) override { ask_in_turn(); }");
+  has("TrendPopup", "if (!pace_.due(now)) return;");
+  has("TrendPopup", "if (!pace_.refused(msg[\"error\"] | \"\")) no_data();");
+  has("TrendPopup", "pace_.sent(last.ms)");
+  has("TrendPopup", "if (req_id_) plugin_->tell_history(entity_, slot_, now);");
+  // Choosing a span or asking for it leaves the curve that shows; only no_data() and an answer take it away.
+  const std::string trend = body_of(display, "TrendPopup");
+  for (const char *name : {"  void request_history(int hours) {", "  void ask_in_turn() {"}) {
+    const size_t from = trend.find(name), to = trend.find("\n  }\n", from);
+    CHECK(from != std::string::npos && to != std::string::npos);
+    const std::string body = trend.substr(from, to - from);
+    CHECK(body.find("count_") == std::string::npos && body.find("points_") == std::string::npos);
+    const size_t none = body.find("no_data()");
+    CHECK(none == std::string::npos || body.find("if (req_id_) plugin_->tell_history(entity_, slot_, now);\n    else no_data();") != std::string::npos);
+    CHECK(none == std::string::npos || body.find("no_data()", none + 1) == std::string::npos);
+  }
+  // Issue #39: the two step keys take fast taps, the other two do not.
+  has("NumberPopup", "bool tap_repeats() override {");
+  has("NumberPopup", "return minus_key_.hit(at.x, at.y) || plus_key_.hit(at.x, at.y);");
+}
+
+// Issue #43: what the documents and texts say of the code.
+static void test_docs() {
+  const std::string list = read_file("docs/KIJELZOS-PROBA.md"), manifest = read_file("tessera-plugin.yaml");
+  // Every row of the checklist has a number of its own, and stands in the section of that number.
+  std::istringstream lines(list);
+  std::set<std::string> seen;
+  std::string line, section;
+  while (std::getline(lines, line)) {
+    if (line.rfind("## ", 0) == 0) section = line.substr(3, line.find('.') == std::string::npos ? 0 : line.find('.') - 3);
+    if (line.rfind("| ", 0) != 0 || line.size() < 3 || line[2] < '0' || line[2] > '9') continue;
+    const std::string id = line.substr(2, line.find(' ', 2) - 2);
+    const bool good = seen.insert(id).second && id.substr(0, id.find('.')) == section;
+    if (!good) std::printf("docs/KIJELZOS-PROBA.md: row %s in section %s\n", id.c_str(), section.c_str());
+    CHECK(good);
+  }
+  CHECK(seen.size() > 30);
+  // The picture tile's memory is the one the manifest has.
+  const size_t tile = manifest.find("id: picture"), at = manifest.find("memory: ", tile);
+  CHECK(tile != std::string::npos && at != std::string::npos);
+  const std::string memory = std::to_string(std::atoi(manifest.c_str() + at + 8));
+  CHECK(memory.size() > 3 && list.find("A manifest becslése " + memory + " B") != std::string::npos);
+  // An old scheme is exported again in the form the card makes now.
+  for (const char *file : {"translations/en.json", "translations/hu.json"}) {
+    const std::string text = read_file(file);
+    const size_t from = text.find("\"legacy_v1\""), to = text.find('\n', from);
+    CHECK(from != std::string::npos && text.substr(from, to - from).find("v3") != std::string::npos &&
+          text.substr(from, to - from).find("v2") == std::string::npos);
+  }
+  CHECK(read_file("components/hvac_drawer/hvac_display.h").find("`hvac-display` 1 to 3)") != std::string::npos && FMT == 3);
+}
+
+// Issue #37: what shows the value that a tap area sets, on drawings the card itself laid out (tests/card_layouts.h).
+static void test_set_values() {
+  auto nothing = [](int) {};
+  int valves = 0, valve_bars_off = 0, labels = 0, unknown = 0, unknown_missed = 0;
+  for (const auto &layout : card_layouts::LAYOUTS) {
+    auto drawing = std::make_unique<Doc>();
+    Doc &doc = *drawing;
+    CHECK(parse_description(layout.d, doc) == Issue::NONE && doc.tap_count > 0);
+    for (int i = 0; i < doc.slot_count; ++i) std::strcpy(doc.slots[i].text, "40");
+    std::istringstream areas(layout.own);
+    std::string area;
+    for (int tap = 0; tap < doc.tap_count; ++tap) {
+      area.clear();
+      std::getline(areas, area, ';');
+      CHECK(doc.taps[tap].is_number);
+      std::set<int> own;
+      std::istringstream list(area);
+      for (std::string one; std::getline(list, one, ',');) own.insert(std::stoi(one));
+      if (own.empty()) {
+        // The value shows nowhere, so nothing is missing.
+        ++unknown;
+        unknown_missed += misses_answer(doc, tap, 60);
+        continue;
+      }
+      for (int i : own) {
+        // Setting it from 40 to 60 is answered by the element that shows it, on this area only.
+        auto now = std::make_unique<Doc>(doc), next = std::make_unique<Doc>(doc);
+        std::strcpy(next->slots[i].text, "60");
+        const bool answered = take_values(*now, *next, MOST_AREAS, tap, nothing, nothing).answered;
+        if (!answered) std::printf("no answer: tap %d, element %d of %s\n", tap, i, layout.d);
+        CHECK(answered);
+        CHECK(!misses_answer(*now, tap, 60));
+        *now = doc;
+        CHECK(!take_values(*now, *next, MOST_AREAS, -1, nothing, nothing).answered);
+        now->taps[tap].is_number = false;
+        CHECK(!take_values(*now, *next, MOST_AREAS, tap, nothing, nothing).answered);
+        const Slot &s = doc.slots[i];
+        const Tap &t = doc.taps[tap];
+        if (s.kind == 'V') {
+          // Another value close by is no answer, and one that did not change is said.
+          ++labels;
+          CHECK(misses_answer(doc, tap, 60));
+          for (int k = 0; k < doc.slot_count; ++k) CHECK(k == i || shows_tap(doc, tap, k) == Shows::NO);
+        } else if (layout.kind == card_layouts::VALVE) {
+          ++valves;
+          valve_bars_off += s.y >= t.y + t.h;
+          CHECK(misses_answer(doc, tap, 60) == (shows_tap(doc, tap, i) == Shows::SURE));
+        }
+      }
+    }
+  }
+  std::printf("test_display: %d valve bars (%d under the area), %d labels, %d areas without a value (%d told as missed)\n",
+              valves, valve_bars_off, labels, unknown, unknown_missed);
+  CHECK(valves >= 70 && valve_bars_off >= 60 && labels > 200 && unknown > 20);
+  CHECK(unknown_missed == 0);
+
+  // A value rounded to the same words is no miss; a switch without an answer is one, and so is no area at all none.
+  CHECK(reads("22 °C", 21.5) && reads("21,5 °C", 21.5) && reads("-3.50", -3.5) && reads("P1: 21", 21.4) && reads("40", 40));
+  CHECK(!reads("21,5", 22) && !reads("22", 21.4) && !reads("3", -3) && !reads("", 0) && !reads("22", NAN) && !reads("--", 0));
+  Doc doc;
+  doc.width = doc.height = 480;
+  doc.slot_count = doc.tap_count = 1;
+  doc.slots[0] = slot('V', 104, 114, 40, 'l', '-', "22");
+  doc.taps[0].x = 100, doc.taps[0].y = 98, doc.taps[0].w = doc.taps[0].h = 48;
+  CHECK(misses_answer(doc, 0, 21.5) && !misses_answer(doc, -1, NAN) && !misses_answer(doc, 1, NAN));
+  doc.taps[0].is_number = true;
+  CHECK(!misses_answer(doc, 0, 21.5) && misses_answer(doc, 0, 23));
+  doc.taps[0].is_number = false;
+  doc.taps[0].is_select = true;
+  CHECK(misses_answer(doc, 0, NAN));
+  doc.slots[0].x = 200;
+  CHECK(!misses_answer(doc, 0, NAN));
+}
+
+// Issue #38: an integration that answers a value's history once in 2 seconds, and a finger that changes the span.
+static void test_history_pace() {
+  struct Hub {
+    uint32_t last = 0;
+    bool any = false;
+    int refused = 0;
+    bool ask(uint32_t at) {
+      if (any && at - last < 2000) return ++refused, false;
+      any = true;
+      last = at;
+      return true;
+    }
+  };
+  const uint32_t start = 0xFFFFF000u;  // millis() runs over in the middle
+  // The popup opens with 24 hours; one or more other spans are chosen soon after. The last one is answered, none refused.
+  for (uint32_t delay : {0u, 100u, 300u, 1000u, 1900u, 2100u, 2300u, 5000u})
+    for (int spans : {1, 2, 5}) {
+      Hub hub;
+      HistoryPace pace;
+      int wanted = 0, answered = -1;
+      uint32_t answered_at = 0;
+      pace.want();
+      for (uint32_t t = 0; t <= 12000; t += 50) {
+        if (wanted < spans && t >= delay + 150u * wanted) {
+          ++wanted;
+          pace.want();
+        } else if (t % 250) {
+          continue;
+        }
+        if (!pace.due(start + t)) continue;
+        pace.sent(start + t);
+        if (hub.ask(start + t)) answered = wanted, answered_at = t;
+        else pace.refused("Home Assistant refused the command.");
+      }
+      CHECK(hub.refused == 0 && answered == spans && !pace.wanted);
+      CHECK(answered_at <= delay + 150u * spans + 2 * HistoryPace::GAP_MS + 500);
+    }
+  // Another screen asked first: refused once, in its turn it is answered.
+  Hub hub;
+  hub.ask(start - 500);
+  HistoryPace pace;
+  pace.want();
+  CHECK(pace.due(start));
+  pace.sent(start);
+  CHECK(!hub.ask(start) && pace.refused("Home Assistant refused the command.") && !pace.due(start + 2000));
+  CHECK(pace.due(start + HistoryPace::GAP_MS) && hub.ask(start + HistoryPace::GAP_MS));
+  // No history at all: one more try, then it is said. A refusal that says why is tried longer, but not for ever.
+  pace.want();
+  CHECK(pace.refused("Home Assistant refused the command.") && !pace.refused("Home Assistant refused the command."));
+  pace.want();
+  for (int i = 0; i < HistoryPace::TRIES; ++i) CHECK(pace.refused("too_often"));
+  CHECK(!pace.refused("too_often"));
+  pace.want();
+  CHECK(pace.refused(nullptr) && !pace.refused(nullptr));
 }
 
 static void test_files() {
@@ -905,6 +1123,9 @@ int main() {
   test_lag();
   test_popups();
   test_popup_code();
+  test_set_values();
+  test_history_pace();
+  test_docs();
   test_files();
   {
     // fmt 3 without `p` (untinted picture) must be accepted and fall back to rev.

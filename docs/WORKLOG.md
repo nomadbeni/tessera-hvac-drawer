@@ -15,3 +15,11 @@ A legújabb bejegyzés alul. Röviden: mi készült el, mi maradt nyitva, mit ke
 - A riasztáslista egy hasáb; ha nem fér el, kettő. Ez 12 névnél a három 3,5″-os táblán (`jc3248w535`, `waveshare35`, `wt32sc01plus`) fordul elő. Átlagos betűszélességnél 12 darab 24 bájtos név mindenhol elfér; csupa nagybetűs, hosszú nevekből ezeken a táblákon fekve 10 látszik, a többit „…” jelzi.
 - Később megjelenő gombot is az `open()` alatt kell létrehozni (`PopupKey::make`, `hide`), a válasz csak feliratot és helyet ad neki (`show_as`). Ezt a `test_popup_code` a forrásból ellenőrzi.
 - Nyitva: 320×240-en 11–12 opciónál a gombok csak kb. 18 képpont magasak (eddig 22), mert a bezáró gomb alatt kevesebb a hely. Valódi kijelzőn nincs kipróbálva (`docs/KIJELZOS-PROBA.md` 3.6–3.8).
+
+## 2026-12-31 – Claude (Anthropic) – visszajelzés, előzménykérés, léptetés, dokumentáció (#37, #38, #39, #43)
+
+- Pontosítás a #41-hez: 12 hosszú, csupa nagybetűs név nemcsak fekve, hanem állva sem biztos, hogy elfér a három 3,5″-os táblán (`jc3248w535`, `waveshare35`, `wt32sc01plus`); ilyenkor ott is „…” zárja a listát.
+- A `docs/KIJELZOS-PROBA.md` `fmt` 3-as sorai a 2. szakaszból a 9. szakaszba kerültek: a korábbi bejegyzésekben említett 3.4–3.8 most 9.4–9.8. A 3. szakasz számozása nem változott.
+- Az értéket és opciót küldő ablak a megerősített kapcsolás visszajelzését használja. A szerződés nem mondja meg, melyik elem mutatja a beállított értéket, ezért a plugin a kártya elrendezéséből következtet (`shows_tap`): felirat az érintési terület közepén, állássáv a terület közelében. „Nem látszik változás” csak biztos találatnál jelenik meg. Ha a kártya elrendezése változik: `node tools/gen_card_layouts.mjs <kártya klón>`.
+- Az integráció `too_often` hibakódja a Tessera appon át nem jut el a pluginhoz, ezért a plugin maga várja ki a 2 másodpercet (`HistoryPace`), és ismeretlen hibánál egyszer újra kér. Valóban hiányzó előzménynél a „nincs adat” így kb. 2 másodperccel később jelenik meg.
+- Nyitva: a trend-ablak új rajznál nyitva marad (a #37 csak a két küldő ablakról szól); azonos kezdetű, a rajzon levágott opcióneveknél a „Nem látszik változás” téves lehet. Valódi kijelzőn nincs kipróbálva (`docs/KIJELZOS-PROBA.md` 8.5, 8.10–8.12, 9.9).

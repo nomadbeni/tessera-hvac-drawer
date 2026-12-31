@@ -5,7 +5,7 @@
   "screen": {
     "empty": "Illessz be HVAC sémát",
     "bad_schema": "Hibás HVAC séma",
-    "legacy_v1": "Régi v1 séma: exportáld újra v2 formátumban",
+    "legacy_v1": "Régi v1 séma: exportáld újra v3 formátumban",
     "alarm_one": "1 riasztás",
     "alarm_many": "{n} riasztás",
     "ok": "Minden rendben",
@@ -45,7 +45,8 @@
     "number_save": "Beállítás",
     "tap_sent": "Elküldve, várakozás a változásra...",
     "tap_not_sent": "Nem ment el: nincs kapcsolat a Home Assistanttal.",
-    "tap_no_answer": "Nem látszik változás. Ha nem kapcsolt: engedélyezd az eszköznek a Home Assistant műveleteket (ESPHome integráció)."
+    "tap_no_answer": "Nem látszik változás. Ha nem kapcsolt: engedélyezd az eszköznek a Home Assistant műveleteket (ESPHome integráció).",
+    "tap_no_new_value": "Nem látszik változás. Ha az érték nem módosult: engedélyezd az eszköznek a Home Assistant műveleteket (ESPHome integráció)."
   },
   "app": {
     "name": "HVAC Drawer",

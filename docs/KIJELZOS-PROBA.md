@@ -33,14 +33,6 @@ A Tessera a 400 ms-nál hosszabb érintést tartásnak veszi. Ha egy újrarajzol
 |---|---|---|---|
 | 2.1 | A képes csempén koppints egy megerősítést kérő elemre. Nyitott kérdés mellett válts sötétről világosra (és vissza). | A kérdés, a **Mégse** és a **Kapcsolás** gomb mindkét megjelenésben olvasható. A kérdéses elem keretben marad. | |
 | 2.2 | A régi sémacsempén (`confirm` be) nyisd meg a „Kapcsolod: …?” ablakot (`ConfirmPopup`), és válts megjelenést. | Írd fel, olvasható-e a kérdés. A korábbi átnézés szerint ennek az ablaknak nincs `on_theme()`-je, így olvashatatlanná válhat (ismert, régi hiba). | |
-| 3.1 | `fmt` 3: koppints egy megerősítést kérő `T` elemre, amelynek van neve. | A kérdésben megjelenik az elem neve („`<név>`: kapcsolod?”). | |
-| 3.2 | `fmt` 3: figyeld a trendjeles `V` értéket 10 perc változás után, majd koppints rá. | Megjelenik a `↑`/`↓` (vagy `^`/`v`) jel; koppintásra megnyílik a trend-ablak (`1ó` / `24ó` / `7n`) a grafikonnal. | |
-| 3.3 | `fmt` 3: aktív riasztásnál koppints az `A` harangra. | A felugró ablakban megjelennek az aktív riasztások nevei. | |
-| 3.4 | `fmt` 3: riasztás nélkül megnyitott csempén kelts egy riasztást, koppints a harangra, zárd be az ablakot, majd kelts egy másikat is, és koppints újra. A rajzot közben ne küldd újra. | Az ablak mindkétszer az éppen aktív riasztások nevét mutatja, a darabszám egyezik a harangéval. | |
-| 3.5 | `fmt` 3: várd meg, hogy egy emelkedő érték trendje kiegyenlítődjön úgy, hogy a kiírt szám nem változik. Nézd meg a csempe jobb széléhez közeli értéken is. | A `↑` jel eltűnik, nyoma nem marad; a nyíl a csempe szélén is teljes egészében látszik. | |
-| 3.6 | Nyisd meg az opcióválasztót (2 és 12 opcióval is) és a trend-ablakot, majd koppints a jobb felső bezáró gombra. | A bezáró gomb teljes egészében látszik, és bezárja az ablakot; opció nem megy ki, időtáv nem vált. 12 opciónál a gombok felirata kis kijelzőn is olvasható. | |
-| 3.7 | Kelts 12 egyidejű riasztást egy harangon, és koppints rá. 3,5″-os, 480×320-as kijelzőn fekvő helyzetben is. | Mind a 12 név teljes sorral látszik; a szöveg nem ér a bezáró gomb alá. A 480×320-as, 165 dpi-s kijelzőn a nevek két hasábban állnak. Csupa nagybetűs, 24 bájtos nevekből ott csak 10 fér ki, ezt „…” jelzi. | |
-| 3.8 | Nyisd meg az opcióválasztót és az értékállítót, közben figyeld a naplót, majd nyomj le és tarts nyomva egy gombot. | Nincs `ui::takes_taps outside a call…` sor. A lenyomott gomb kiemelődik, koppintásra egyszer küld. | |
 | 2.3 | Témaváltás nyitott ablak nélkül, a képes csempén. | A kép a másik megjelenés képére vált; rövid ideig „Kép betöltése…” lehet, hibaüzenet nem villan fel. Az állapotjelek színe a témát követi. | |
 
 ## 3. Kép nélküli mód
@@ -68,7 +60,7 @@ A Tessera a kapcsolat elvesztéséről nem szól a pluginnak, ezért a plugin ez
 |---|---|---|---|
 | 5.1 | Indítás után, a képes csempével kint, olvasd ki a szabad belső és PSRAM memóriát (ESPHome `debug` komponens, vagy a Tessera saját kiírása). | Mért érték: | |
 | 5.2 | Lapozz oda-vissza 20-szor a csempe oldala és egy másik oldal között, nyisd meg és zárd be 20-szor a teljes képernyős nézetet. | A szabad memória nem fogy folyamatosan (legfeljebb néhány száz bájt eltérés). | |
-| 5.3 | 120 élő elemes, 40 érintési területes rajz (a legnagyobb megengedett). | Kirajzol, nincs újraindulás. A manifest becslése 8192 B; írd fel a tényleges csúcsot. | |
+| 5.3 | 120 élő elemes, 40 érintési területes rajz (a legnagyobb megengedett). | Kirajzol, nincs újraindulás. A manifest becslése 11264 B; írd fel a tényleges csúcsot. | |
 | 5.4 | A veremcsúcs (a Tessera feladatának legkisebb szabad verme, `uxTaskGetStackHighWaterMark`) a fenti próbák után. A régi sémacsempe harangjánál 13 vagy több egyidejű riasztással is. | Mért érték, és hogy maradt-e tartalék: | |
 
 ## 6. A 0.6.1 javításai
@@ -96,11 +88,28 @@ A Tessera a kapcsolat elvesztéséről nem szól a pluginnak, ezért a plugin ez
 | 8.2 | Léptess `−` és `+` gombbal a tartomány széléig, majd válts sötét/világos témát nyitott ablakkal. | Az érték `step` lépésközzel változik, nem lépi túl a `min`/`max` határt, a „−” jel és minden gomb olvasható marad témaváltás után is. | |
 | 8.3 | Koppints a **Beállítás** gombra (majd egy másik próbán a **Mégse** gombra). | **Beállítás:** elindul a `hvac_drawer.set_number` művelet, az entitás értéke frissül a HA-ban, az ablak bezárul. **Mégse:** nem történik szolgáltatáshívás. | |
 | 8.4 | Nem elérhető entitás: koppints egy `unavailable` (vagy eltávolított) `number` / `input_number` alapjelre. | Megnyílik az ablak, a betöltés helyén „Az érték nem érhető el.” üzenet jelenik meg, léptetőgombok nem rajzolódnak ki, nincs összeomlás. | |
-| 8.5 | Régi `rev`: nyisd meg a `NumberPopup` ablakot, közben küldd el újra a rajzot a szerkesztőből (új `rev`), majd léptess és koppints a **Beállítás** gombra. | Az integráció elutasítja a régi `rev`-hez tartozó kérést (nem módosít téves elemet), az ablak bezárul, a kijelző nem fagy le. | |
+| 8.5 | Régi `rev`: nyisd meg a `NumberPopup` ablakot, közben küldd el újra a rajzot a szerkesztőből (új `rev`). Ugyanez az opcióválasztóval, és úgy is, hogy a rajz entitása közben elérhetetlenné válik. | Az ablak magától bezárul, nem megy ki érték vagy opció, a kijelző nem fagy le. | |
 | 8.6 | Nagyon kis lépésköz: próbálj ki kis lépésközű (`step = 0.0001`, illetve `< 1e-6`, pl. `1e-7`) entitást, léptess `+` és `−` gombbal, majd mentsd el. | A kijelzett érték megfelelő tizedesjegyszámmal látszik, a léptetés elmozdítja az értéket (nem kerekíti vissza egészre), a **Beállítás** a léptetett értéket küldi el. | |
 | 8.7 | Hosszú név, nagy tartomány és ékezetes UTF-8 mértékegység: próbálj ki hosszú, ékezetes nevű, több-bájtos UTF-8 mértékegységű (pl. `°C`, `m³/h`, `kWh/m²`, hosszú egyedi egység) és/vagy nagy tartományú (`max >= 1e11`) entitást. | A név, az érték és a `min .. max` tartomány olvasható, túllógásnál „…” zárja, nem jelenik meg félbevágott vagy törött UTF-8 karakter. | |
 | 8.8 | Rácson kívüli kezdőérték: állíts be HA-ban `step` rácsán kívüli értéket (pl. `min = 15`, `step = 0.5`, érték `21.3`), nyisd meg az ablakot, léptetés nélkül koppints a **Beállítás** gombra; majd nyisd meg újra és léptess `+` / `−` gombbal. | Megnyitáskor `21.3` látszik (nem ugrik `21.5`-re), a léptetés nélküli **Beállítás** nem küld `hvac_drawer.set_number` hívást és nem változtatja meg az értéket; `+` gombbal `21.5`-re, `−` gombbal `21.0`-ra lép. | |
 | 8.9 | Tartományon kívüli élő érték: ha a HA-beli élő érték a `min .. max` tartományon kívül esik (pl. `< min` vagy `> max`), nyisd meg az ablakot, és léptetés nélkül koppints a **Beállítás** gombra. | Megnyitáskor szándékosan a tartomány határára vágott (`min` vagy `max`) érték látszik, a léptetés nélküli **Beállítás** pedig nem küld `hvac_drawer.set_number` hívást (nincs nem kért írás). | |
+| 8.10 | Koppints a `+` gombra tízszer, kb. 0,3 másodpercenként (pl. 21,5-ről 0,5-ös lépéssel), majd ugyanígy a `−` gombra. | Mind a tíz lépés megérkezik (26,5, majd újra 21,5). A **Mégse** és a **Beállítás** gyors dupla koppintásra is csak egyszer hat. | |
+| 8.11 | Állíts be új értéket, majd egy másik próbán válassz új opciót. Ugyanez kapcsolat nélkül is. | Az ablak alatt az érintett terület keretben van, küldés után alul „Elküldve, várakozás a változásra...” látszik, és az új érték megjelenésekor eltűnik. Kapcsolat nélkül: „Nem ment el: nincs kapcsolat a Home Assistanttal.” | |
+| 8.12 | Állíts `number` entitással vezérelt szelepet 40%-ról 60%-ra, majd olyan elemet, amelynek az értéke nem látszik a rajzon, és várj 15 másodpercet. | A szelep alatti sáv elmozdulásakor az „Elküldve…” sor eltűnik. A másik elemnél 10 másodperc után tűnik el, „Nem látszik változás” egyiknél sem jelenik meg. | |
+
+## 9. Az `fmt` 3 funkciói és ablakai
+
+| # | Teendő | Várt eredmény | Eredmény |
+|---|---|---|---|
+| 9.1 | `fmt` 3: koppints egy megerősítést kérő `T` elemre, amelynek van neve. | A kérdésben megjelenik az elem neve („`<név>`: kapcsolod?”). | |
+| 9.2 | `fmt` 3: figyeld a trendjeles `V` értéket 10 perc változás után, majd koppints rá. | Megjelenik a `↑`/`↓` (vagy `^`/`v`) jel; koppintásra megnyílik a trend-ablak (`1ó` / `24ó` / `7n`) a grafikonnal. | |
+| 9.3 | `fmt` 3: aktív riasztásnál koppints az `A` harangra. | A felugró ablakban megjelennek az aktív riasztások nevei. | |
+| 9.4 | `fmt` 3: riasztás nélkül megnyitott csempén kelts egy riasztást, koppints a harangra, zárd be az ablakot, majd kelts egy másikat is, és koppints újra. A rajzot közben ne küldd újra. | Az ablak mindkétszer az éppen aktív riasztások nevét mutatja, a darabszám egyezik a harangéval. | |
+| 9.5 | `fmt` 3: várd meg, hogy egy emelkedő érték trendje kiegyenlítődjön úgy, hogy a kiírt szám nem változik. Nézd meg a csempe jobb széléhez közeli értéken is. | A `↑` jel eltűnik, nyoma nem marad; a nyíl a csempe szélén is teljes egészében látszik. | |
+| 9.6 | Nyisd meg az opcióválasztót (2 és 12 opcióval is) és a trend-ablakot, majd koppints a jobb felső bezáró gombra. | A bezáró gomb teljes egészében látszik, és bezárja az ablakot; opció nem megy ki, időtáv nem vált. 12 opciónál a gombok felirata kis kijelzőn is olvasható. | |
+| 9.7 | Kelts 12 egyidejű riasztást egy harangon, és koppints rá. 3,5″-os, 480×320-as kijelzőn fekvő helyzetben is. | Mind a 12 név teljes sorral látszik; a szöveg nem ér a bezáró gomb alá. A 480×320-as, 165 dpi-s kijelzőn a nevek két hasábban állnak. Csupa nagybetűs, 24 bájtos nevekből ott csak 10 fér ki, ezt „…” jelzi. | |
+| 9.8 | Nyisd meg az opcióválasztót és az értékállítót, közben figyeld a naplót, majd nyomj le és tarts nyomva egy gombot. | Nincs `ui::takes_taps outside a call…` sor. A lenyomott gomb kiemelődik, koppintásra egyszer küld. | |
+| 9.9 | Nyisd meg a trend-ablakot, és 2 másodpercen belül válts az „1ó”, majd a „7n” gombra. Zárd be, és azonnal nyisd meg újra. | Legfeljebb kb. 2,5 másodperc „Előzmények betöltése...” után az utoljára választott időtáv görbéje látszik, „Nincs elérhető előzményadat.” nem villan fel. A korábbi görbe addig kint marad. | |
 
 ## Összegzés
 

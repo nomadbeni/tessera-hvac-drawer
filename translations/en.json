@@ -5,7 +5,7 @@
   "screen": {
     "empty": "Paste HVAC schema",
     "bad_schema": "Invalid HVAC schema",
-    "legacy_v1": "Old v1 schema: export it again as v2",
+    "legacy_v1": "Old v1 schema: export it again as v3",
     "alarm_one": "1 alarm",
     "alarm_many": "{n} alarms",
     "ok": "All normal",
@@ -45,7 +45,8 @@
     "number_save": "Set",
     "tap_sent": "Sent, waiting for the change...",
     "tap_not_sent": "Not sent: no connection to Home Assistant.",
-    "tap_no_answer": "No change seen. If nothing switched: allow this device to perform Home Assistant actions (ESPHome integration)."
+    "tap_no_answer": "No change seen. If nothing switched: allow this device to perform Home Assistant actions (ESPHome integration).",
+    "tap_no_new_value": "No change seen. If the value did not change: allow this device to perform Home Assistant actions (ESPHome integration)."
   },
   "app": {
     "name": "HVAC Drawer",

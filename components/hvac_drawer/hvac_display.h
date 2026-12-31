@@ -1,6 +1,6 @@
 #pragma once
 
-// The picture tile's part without LVGL or ESPHome (docs/DISPLAY.md, `hvac-display` 2): reads the attributes the
+// The picture tile's part without LVGL or ESPHome (docs/DISPLAY.md, `hvac-display` 1 to 3): reads the attributes the
 // `hvac_drawer` integration gives its image entity, and computes where everything stands. Pure functions, so
 // tests/test_display.cpp runs them on a computer. Whatever comes in is checked here: nothing in the attributes can
 // write outside a buffer or put a half character on the glass.
@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 
@@ -510,11 +511,95 @@ inline int whole(const char *text, int most) {
   return !digits ? -1 : out > most ? most : out;
 }
 
+// Whether the drawing a popup was opened from is gone: another `rev`, or the entity has no drawing now. The popup's index
+// may mean another part there, and the integration refuses what it sends.
+inline bool drawing_gone(const char *wait, const char *state, const char *rev, const char *own_rev) {
+  if ((wait && wait[0]) || !state || !state[0] || !std::strcmp(state, "unavailable")) return true;
+  return !rev || std::strcmp(rev, own_rev) != 0;
+}
+
+// Whether an element shows the value of a tap area. The contract does not say which one does, so this goes by where the
+// card puts them (its displayCompile): a label's area is centred on its value; a symbol's area covers the symbol, and its
+// position bar is as wide as the symbol, at the nearest free place to 8 pixels under it, up to 120 pixels away.
+enum class Shows : uint8_t { NO, MAYBE, SURE };
+constexpr int TAP_LEAST = 48;        // the least side of a tap area
+constexpr int VALUE_LINE[] = {18, 22, 30};  // a value's height by its size
+constexpr int BAR_LEAST = 40, BAR_MOST = 72, BAR_UNDER = 8, BAR_REACH = 150, BAR_CLOSE = 24;
+
+inline bool value_of(const Doc &doc, const Tap &t, const Slot &s) {
+  if (s.kind != 'V') return false;
+  // Twice the distance of the two centres. An area at the picture's edge was pushed in, so there it only holds the value.
+  const int dx = std::abs(2 * s.x + s.w - 2 * t.x - t.w);
+  const int dy = std::abs(2 * s.y + VALUE_LINE[s.size < 3 ? s.size : 2] - 2 - 2 * t.y - t.h);
+  const bool side = t.x <= 0 || t.x + t.w >= doc.width, end = t.y <= 0 || t.y + t.h >= doc.height;
+  return dx <= (side ? t.w : 4) && dy <= (end ? t.h : 6);
+}
+
+// How far a bar is from its first place under a tap area, squared and times four.
+inline int bar_gap(const Tap &t, const Slot &s) {
+  const int dx = 2 * s.x + s.w - 2 * t.x - t.w, dy = 2 * (s.y - t.y - t.h - BAR_UNDER);
+  return dx * dx + dy * dy;
+}
+inline bool may_be_bar_of(const Tap &t, const Slot &s) {
+  if (s.kind != 'P' || bar_gap(t, s) > 4 * BAR_REACH * BAR_REACH) return false;
+  if (t.w <= TAP_LEAST) return s.w <= TAP_LEAST;
+  return std::abs(s.w - (t.w < BAR_MOST ? t.w : BAR_MOST)) <= 1;
+}
+
+inline Shows shows_tap(const Doc &doc, int tap, int slot) {
+  if (tap < 0 || tap >= doc.tap_count || slot < 0 || slot >= doc.slot_count) return Shows::NO;
+  const Tap &t = doc.taps[tap];
+  const Slot &s = doc.slots[slot];
+  if (value_of(doc, t, s)) return Shows::SURE;
+  if (!may_be_bar_of(t, s)) return Shows::NO;
+  Shows out = bar_gap(t, s) <= 4 * BAR_CLOSE * BAR_CLOSE ? Shows::SURE : Shows::MAYBE;
+  for (int i = 0; i < doc.slot_count; ++i) {
+    if (value_of(doc, t, doc.slots[i])) return Shows::NO;  // a label's area, with no bar
+    if (i != slot && may_be_bar_of(t, doc.slots[i])) out = Shows::MAYBE;
+  }
+  for (int i = 0; i < doc.tap_count; ++i)
+    if (i != tap && bar_gap(doc.taps[i], s) <= bar_gap(t, s)) out = Shows::MAYBE;
+  return out;
+}
+
+// Whether a text has `value` in it, as far as its decimals go ("21,5 °C", "22" for 21.5).
+inline bool reads(const char *text, double value) {
+  if (!std::isfinite(value)) return false;
+  for (const char *c = text; *c;) {
+    if (*c < '0' || *c > '9') {
+      ++c;
+      continue;
+    }
+    const bool minus = c > text && c[-1] == '-';
+    double n = 0, unit = 1;
+    for (; *c >= '0' && *c <= '9'; ++c) n = n * 10 + (*c - '0');
+    if ((*c == '.' || *c == ',') && c[1] >= '0' && c[1] <= '9')
+      for (++c; *c >= '0' && *c <= '9'; ++c) n += (*c - '0') * (unit /= 10);
+    if (std::fabs((minus ? -n : n) - value) <= unit / 2 + 1e-9 * (1 + std::fabs(value))) return true;
+  }
+  return false;
+}
+
+// Whether to say that no change was seen after a tap that got no answer. A value that was set is only missed where the
+// drawing surely shows it and it is not the one that shows, rounded, already. `value`: the number sent, NAN for none.
+inline bool misses_answer(const Doc &doc, int tap, double value) {
+  if (tap < 0 || tap >= doc.tap_count) return false;
+  if (!doc.taps[tap].is_number && !doc.taps[tap].is_select) return true;
+  bool sure = false;
+  for (int i = 0; i < doc.slot_count; ++i) {
+    if (shows_tap(doc, tap, i) != Shows::SURE) continue;
+    if (reads(doc.slots[i].text, value)) return false;
+    sure = true;
+  }
+  return sure;
+}
+
 // Whether the change from `a` to `b` can be the answer to a tap: a state, or a word (a pump's "On"). A measured number
-// changes by itself all the time.
-inline bool answers_tap(const Slot &a, const Slot &b) {
+// changes by itself all the time, so a number answers only where the value that was set may show (`own`).
+inline bool answers_tap(const Slot &a, const Slot &b, bool own = false) {
   if (a.state != b.state) return true;
   if (!std::strcmp(a.text, b.text)) return false;
+  if (own) return true;
   const char c = b.text[0] == '-' ? b.text[1] : b.text[0];
   return b.kind == 'A' || (b.kind == 'V' && (c < '0' || c > '9'));
 }
@@ -526,14 +611,17 @@ inline bool differs(const Slot &a, const Slot &b) {
 
 // Takes over what may change without a new `rev`: `doc` is the drawing that shows, `next` the same one with other
 // values. `touch(i)` runs before and after each element that differs, `fit(i)` in between, with its new values; past
-// `most` elements nothing is touched, and `all` says to draw everything again.
+// `most` elements nothing is touched, and `all` says to draw everything again. `waiting`: the tap area that waits for its
+// answer, -1 for none.
 struct Change {
   int slots = 0;
   bool all = false;
   bool answered = false;  // one of them can be the answer to a tap
 };
-template <typename Touch, typename Fit> Change take_values(Doc &doc, const Doc &next, int most, Touch &&touch, Fit &&fit) {
+template <typename Touch, typename Fit>
+Change take_values(Doc &doc, const Doc &next, int most, int waiting, Touch &&touch, Fit &&fit) {
   Change c;
+  const bool set = waiting >= 0 && waiting < doc.tap_count && (doc.taps[waiting].is_number || doc.taps[waiting].is_select);
   // The bells' lists are no element's: taken also when no element looks different.
   std::memcpy(doc.alarm_names_raw, next.alarm_names_raw, sizeof(doc.alarm_names_raw));
   std::memcpy(doc.alarm_active_raw, next.alarm_active_raw, sizeof(doc.alarm_active_raw));
@@ -543,7 +631,7 @@ template <typename Touch, typename Fit> Change take_values(Doc &doc, const Doc &
     Slot &s = doc.slots[i];
     const Slot &n = next.slots[i];
     if (!differs(s, n)) continue;
-    c.answered = c.answered || answers_tap(s, n);
+    c.answered = c.answered || answers_tap(s, n, set && shows_tap(doc, waiting, i) != Shows::NO);
     if (!c.all) touch(i);
     s = n;
     fit(i);
@@ -974,6 +1062,37 @@ ListLayout list_layout(const char *text, int width, int height, int key, int cor
   // Where neither shows all of it, the one that shows more.
   return two.whole() || two.shown * one.lines > one.shown * two.lines ? two : one;
 }
+
+// ---- Asking for history ----
+
+// When a trend popup asks. The integration answers one request per value in 2 seconds, whatever its span, and refuses the
+// rest (`too_often`). So a new span waits for its turn, and only the last one chosen is asked for. The Tessera app hands
+// on a refusal without its code, so one of an unknown kind is tried once more; one that says too_often a few times.
+struct HistoryPace {
+  static constexpr uint32_t GAP_MS = 2250;  // the 2 seconds, and room for a message that travels faster than the last
+  static constexpr int TRIES = 5;
+  uint32_t asked_ms = 0;
+  bool asked = false;   // something was asked at asked_ms
+  bool wanted = false;  // a request is to go out
+  int refusals = 0;
+
+  void want() {
+    wanted = true;
+    refusals = 0;
+  }
+  bool due(uint32_t now) const { return wanted && (!asked || now - asked_ms >= GAP_MS); }
+  void sent(uint32_t now) {
+    wanted = false;
+    asked = true;
+    asked_ms = now;
+  }
+  // True when it is asked again in its turn, so there is nothing to say yet.
+  bool refused(const char *error) {
+    const bool too_often = error && std::strstr(error, "too_often");
+    if (++refusals > (too_often ? TRIES : 1)) return false;
+    return wanted = true;
+  }
+};
 
 // ---- Number setpoint stepping and formatting (#57) ----
 
