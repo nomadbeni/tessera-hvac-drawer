@@ -70,6 +70,23 @@ A rajz vagy a csempe méretének módosítása után küldd el újra a rajzot a 
 1. A **Layout** szerkesztőben helyezd el a **Gépészeti séma (régebbi módszer)** (`HVAC Schematic (older method)`) csempét.
 2. A **HVAC Drawer** kártya (1.3.0 vagy újabb) grafikus szerkesztőjében nyisd meg az **Import / Export** ablakot, és válaszd a **Tessera (kompakt séma, v3)** formátumot (a kártya következő, v3-at exportáló kiadásától; a régebbi kártya `v2`-t exportál, ezt a plugin egyforma szimbólumméretekkel rajzolja). A `v3;r=…` kezdetű séma soronként legfeljebb 64 karakteres darabokban jelenik meg: a csempe `schema` listájába **soronként egy elemet** vegyél fel, **ugyanabban a sorrendben**. Ezután állítsd be az `e1`–`e18` entitásokat a kiírt táblázat alapján.
 
+### Ha Windowson fut az ESPHome build szerver
+
+ESP32-P4 alapú kijelzőnél a fordítás már az előkészítéskor leállhat ezzel a hibával:
+
+```text
+FileNotFoundError: [Errno 2] No such file or directory: '…\espressif__esp_hosted_…\examples\…'
+ERROR CMake configure failed with exit code 1
+```
+
+Ezt nem ez a plugin okozza: az ESPHome által letöltött `esp_hosted` csomag egyes fájljainak útvonala hosszabb a Windows alapértelmezett, 260 karakteres korlátjánál. Az újrapróbálás nem segít. Engedélyezd a hosszú útvonalakat egy **rendszergazdaként** megnyitott PowerShellben:
+
+```powershell
+Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' LongPathsEnabled 1
+```
+
+Utána indítsd újra a gépet, és fordíts újra. Ugyanezt a beállítást javasolja az ESPHome is a hosszú útvonalakra ([a Microsoft leírása](https://learn.microsoft.com/windows/win32/fileio/maximum-file-path-limitation)). A hibát tesztelői naplóban láttuk; a megoldást ennél a csomagnál windowsos gépen még nem próbáltuk ki. Ha a rendszerbeállításon nem szeretnél változtatni, fordíts Linuxon.
+
 ## Felelősség és védjegyek
 
 Nem hivatalos bővítmény. Nem áll kapcsolatban a Home Assistant / Open Home Foundation, sem a Tessera projekt készítőivel. A Tessera licence AGPL-3.0; ez a tároló nem tartalmaz a Tesserából átvett kódot, kizárólag a nyilvános Plugin API (`0.31`) felületére épít MIT licenc alatt.
@@ -101,6 +118,12 @@ A tárolóban minden kódot és leírást teljes egészében mesterséges intell
 The `schema` option is a text list (`multiple: 16`): paste the exported `v3;r=…` lines (each at most 64 characters, Tessera's text option limit) one per item, in order; the plugin joins them. The header carries the drawing's aspect ratio, so the schematic is drawn at one uniform, centred scale and taps are tested with the same mapping. Symbol alarms with the `u` flag and bells with `,u` also alarm when the entity is `unavailable` or `unknown`. An invalid schema draws nothing and shows its error code; the legacy `v1;…` format is no longer drawn (export again). Shared test vectors are verbatim copies of the card's `test/fixtures/tessera-v3-vectors.json` and the frozen `tessera-v2-vectors.json`, turned into C++ headers by `tools/gen_vectors.py`.
 
 Since 0.5.0 there is a second, recommended tile, **HVAC drawing (picture)**: the card sends a finished picture to the HVAC Drawer Home Assistant integration, and the plugin shows it at 1:1 with the live values, state marks, valve positions, still flow arrows and alarm bells drawn over it. Place the tile without an entity first: it shows its exact inner size in pixels. Enter that size in the card's **Send to display** dialog, then choose the new image entity for the tile. To switch things from the display, allow the device to perform Home Assistant actions in the ESPHome integration. Machines take the colour of their state (since 0.6.0, with integration 0.2.0). The format is described in [`docs/DISPLAY.md`](docs/DISPLAY.md) (Hungarian). Since 0.6.2 a small hollow badge in the top right corner says when the picture is not current (a clock: its colours are of an older version, the new picture did not come within 10 s; a struck-through picture: no picture came). A checklist for the first trial on a real display is in [`docs/KIJELZOS-PROBA.md`](docs/KIJELZOS-PROBA.md) (Hungarian). **Not yet tried on a real display.** The schematic tile described above keeps working and is now labelled as the older method.
+
+**Building on a Windows ESPHome build server:** for ESP32-P4 displays the build can stop with `FileNotFoundError` on an `espressif__esp_hosted_…\examples\…` file. This plugin is not the cause: some paths in the `esp_hosted` package that ESPHome downloads are longer than the default 260-character Windows limit. Enable long paths in an elevated PowerShell, restart the computer and build again (seen in a tester's log; the fix is not yet confirmed on Windows for this package):
+
+```powershell
+Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' LongPathsEnabled 1
+```
 
 ### AI notice
 

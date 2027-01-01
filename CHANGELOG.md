@@ -17,6 +17,7 @@
 - **Számok az ablakokban (#40):** a trend-ablak annyi tizedest ír, amennyi az értékekhez kell (`0,042`, nem `0.0`). A trend-ablak és az értékállító a rajz tizedesjelét használja, ha az integráció a `decimal` mezőben elküldi; enélkül pontot ír.
 - **Pontatlan alapjel (#40):** 0,1-es lépésköznél az értékállító `21.300001144`-et írt, és `21.40000024`-et küldött. Most `21.3` látszik, és `21.4` megy ki.
 - **Opciók hossza (tessera-hvac-drawer #34):** a 0.7.0-nál írt 64 bájtos opciókeret nem igaz, mert a Tessera a válasz szövegeit 48 bájtnál levágja. A közös szerződés (`docs/DISPLAY.md`) szerint az integráció a 48 bájtnál hosszabb opciót kihagyja; ehhez az integrációt kell frissíteni.
+- **Leírás:** a README-ben új rész szól arról, mit kell beállítani, ha Windowson futó ESPHome build szerveren a fordítás a 260 karakteres útvonalkorlát miatt leáll.
 
 ## 0.8.0
 
