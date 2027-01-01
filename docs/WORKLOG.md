@@ -37,3 +37,9 @@ A legújabb bejegyzés alul. Röviden: mi készült el, mi maradt nyitva, mit ke
 - A manifest verziója 0.9.0. A „-beta.1” csak a kiadás címkéjében szerepel (`v0.9.0-beta.1`), mert a hivatalos ellenőrzés a CHANGELOG első fejlécét a manifest verziójával veti össze.
 - A „Kiadatlan, a 0.8.0 után” tételek a CHANGELOG új 0.9.0 részébe kerültek, a 0.8.0 része újra a kiadott szöveg. Működő kód nem változott; új teszt védi a harangok neveinek szétválogatását vegyes rajzon.
 - Következik: próba valódi kijelzőn a `docs/KIJELZOS-PROBA.md` szerint (az új pontok: 5.3, 8.5, 8.10–8.13, 9.4–9.11), utána a végleges kiadás. A próbához az integráció friss bétája is kell (`decimal`, 48 bájtos opciókorlát).
+
+## 2027-01-01 – Claude (Anthropic) – README: fordítás Windowson futó build szerveren
+
+- Tesztelői napló (ESPHome 2026.11.1, ESP32-P4, távoli fordítás Windows 11-en): az `esp_hosted` 3.1.0 egyik mintafájlja 267 karakteres útvonalra kerülne, a Windows alapkorlátja 260. A fordítás a plugin kódjáig nem jutott el, ezért a napló a plugin fordíthatóságáról semmit nem mond.
+- A README magyar és angol része leírja a `LongPathsEnabled` beállítást. Működő kód nem változott.
+- Nyitva: a tesztelő visszajelzése, hogy a beállítás után lefordul-e. Ha igen, a README-ből a „még nem próbáltuk ki” és a „not yet confirmed” kivehető.
